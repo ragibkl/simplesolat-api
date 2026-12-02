@@ -409,13 +409,14 @@ async fn test_v2_zone_follows_the_map_in_force_on_the_date() {
 }
 
 #[tokio::test]
-async fn test_v2_provisional_days_are_marked() {
-    // Sabah January 2027 comes from the Sabah mufti's poster until JAKIM
-    // publishes; JAKIM's own days carry no flag.
-    let (status, body) = v2(reqwest::Method::GET, "/v2/zones/SBH07/prayer-times/day/2027-01-01", None).await;
-    assert_eq!(status, 200);
-    assert_eq!(body["data"]["provisional"], true);
-    let (status, body) = v2(reqwest::Method::GET, "/v2/zones/WLY01/prayer-times/day/2027-01-01", None).await;
-    assert_eq!(status, 200);
-    assert!(body["data"].get("provisional").is_none());
+async fn test_v2_official_days_are_not_provisional() {
+    // Only days from a stand-in source carry "provisional": true (Sabah's
+    // Jan-May 2027 did until JAKIM published it on 2026-11-30). JAKIM's own
+    // days carry no flag.
+    for zone in ["WLY01", "SBH07"] {
+        let (status, body) =
+            v2(reqwest::Method::GET, &format!("/v2/zones/{zone}/prayer-times/day/2027-01-01"), None).await;
+        assert_eq!(status, 200, "{zone}");
+        assert!(body["data"].get("provisional").is_none(), "{zone}");
+    }
 }
