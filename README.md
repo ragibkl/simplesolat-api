@@ -45,18 +45,16 @@ come from one call, so they always match.
 
 ### 2027: Selangor and Sabah
 
-JAKIM's e-Solat has no 2027 times for Selangor or Sabah yet. The states'
-own timetables are out, and the API already serves them:
-
-- **Selangor:** from 1 January 2027 Jabatan Mufti Negeri Selangor publishes a
-  timetable for each of the 9 districts instead of SGR01–03. For 2027 dates
-  the API answers with the district zones `MFSGR01`–`09` (authority
-  `Mufti Selangor`): Hulu Selangor, Gombak, Petaling, Hulu Langat, Sepang,
-  Sabak Bernam, Kuala Selangor, Klang, Kuala Langat. 2026 dates still get
-  SGR01–03. Nothing to change on your side if you ask by location and date.
-- **Sabah:** January–May 2027 come from the Sabah mufti's 1448H timetable
-  (same zones, SBH01–09; its source is JAKIM's own falak panel). Those days
-  have `"provisional": true` and are replaced by JAKIM's when it publishes.
+- **Selangor:** JAKIM published 2027 for its three zones SGR01–03, and the
+  API keeps answering with them by location, for every date. Jabatan Mufti
+  Negeri Selangor also publishes a timetable for each of the 9 districts;
+  those are the zones `MFSGR01`–`09` (authority `Mufti Selangor`): Hulu
+  Selangor, Gombak, Petaling, Hulu Langat, Sepang, Sabak Bernam, Kuala
+  Selangor, Klang, Kuala Langat. Ask for them by code
+  (`/v2/zones/MFSGR03/prayer-times/...`); they differ from JAKIM's by up to
+  4 minutes in some districts.
+- **Sabah:** JAKIM published 2027 for SBH01–09. The interim days from the
+  Sabah mufti's timetable (`"provisional": true`) have been replaced.
 
 If JAKIM later gives Selangor's districts its own codes, the map moves to
 them from a date, the same way. Codes are never reused for another place.

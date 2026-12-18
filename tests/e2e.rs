@@ -378,11 +378,11 @@ async fn test_v2_methods() {
 }
 
 #[tokio::test]
-async fn test_v2_zone_follows_the_map_in_force_on_the_date() {
-    // Petaling: JAKIM's SGR01 until 2026, Mufti Selangor's district zone
-    // MFSGR03 from 2027-01-01.
+async fn test_v2_selangor_stays_on_jakim_zones_by_location() {
+    // Petaling: JAKIM's SGR01 for every date (JAKIM published 2027 for
+    // SGR01-03); Mufti Selangor's district zone MFSGR03 is served by code.
     let petaling = |date: &str| serde_json::json!({"lat": 3.0733, "lng": 101.5185, "date": date});
-    for (date, zone) in [("2026-12-31", "SGR01"), ("2027-01-01", "MFSGR03")] {
+    for (date, zone) in [("2026-12-31", "SGR01"), ("2027-01-01", "SGR01")] {
         let (status, body) = v2(reqwest::Method::POST, "/v2/zones/by-location", Some(petaling(date))).await;
         assert_eq!(status, 200, "{date}");
         assert_eq!(body["data"]["zone"], zone, "{date}");
@@ -403,9 +403,14 @@ async fn test_v2_zone_follows_the_map_in_force_on_the_date() {
     )
     .await;
     assert_eq!(status, 200);
-    assert_eq!(body["zone"], "MFSGR03");
-    assert_eq!(body["authority"], "Mufti Selangor");
+    assert_eq!(body["zone"], "SGR01");
+    assert_eq!(body["authority"], "JAKIM");
     assert_eq!(body["data"].as_array().unwrap().len(), 31);
+
+    let (status, body) =
+        v2(reqwest::Method::GET, "/v2/zones/MFSGR03/prayer-times/day/2027-01-01", None).await;
+    assert_eq!(status, 200);
+    assert_eq!(body["authority"], "Mufti Selangor");
 }
 
 #[tokio::test]
