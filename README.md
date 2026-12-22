@@ -11,6 +11,29 @@ response says which. Times are local (`"HH:MM"`, in the place's timezone). No
 key, no sign-up. Use it, or run your own copy (below): it's MIT licensed and
 has no database.
 
+## Using it in your app
+
+Yes, you can. There's no need to ask.
+
+- **Use it freely** in your app, website or project: free, no key, no sign-up,
+  commercial or not.
+- **Or take a copy:** run your own copy of this API (below), use the same data
+  as static files on the CDN ([simplesolat-data](https://github.com/ragibkl/simplesolat-data),
+  `https://simplesolat-data.netlify.app`), or fork the
+  [simplesolat app](https://github.com/ragibkl/simplesolat). It's all open
+  source.
+- **Credit the authority:** the times belong to the authority in each
+  response's `authority` field (JAKIM, MUIS, KHEU, Kemenag, Diyanet and
+  others), so name it where you show them. A mention of simplesolat is
+  welcome but optional.
+- **Best effort:** the API runs on a home server in Malaysia, with no uptime
+  guarantee, and may be slow from far away. For heavy traffic or lower
+  latency, use the CDN files or run your own copy. We try hard not to make
+  breaking changes.
+- **Cache on the device:** fetch a month and keep it.
+- **Found a new official source, or a mismatch?** Please
+  [open an issue](https://github.com/ragibkl/simplesolat-data/issues).
+
 ---
 
 ## Quick start
@@ -43,23 +66,19 @@ Use `"month": "YYYY-MM"` instead of `date` for a whole month. That's usually
 all an app needs: the zone, who publishes its times and the times themselves
 come from one call, so they always match.
 
-### 2027: Selangor and Sabah
+### 2027: Selangor
 
-JAKIM's e-Solat has no 2027 times for Selangor or Sabah yet. The states'
-own timetables are out, and the API already serves them:
+From 1 January 2027 Selangor's prayer times follow its 9 districts. JAKIM
+publishes them as `SGR01`–`SGR09`: Hulu Selangor, Gombak, Petaling, Hulu
+Langat, Sepang, Sabak Bernam, Kuala Selangor, Klang, Kuala Langat (the same
+times as Jabatan Mufti Negeri Selangor's district tables). For 2027 dates the
+API answers with these; 2026 dates still get the three old zones.
 
-- **Selangor:** from 1 January 2027 Jabatan Mufti Negeri Selangor publishes a
-  timetable for each of the 9 districts instead of SGR01–03. For 2027 dates
-  the API answers with the district zones `MFSGR01`–`09` (authority
-  `Mufti Selangor`): Hulu Selangor, Gombak, Petaling, Hulu Langat, Sepang,
-  Sabak Bernam, Kuala Selangor, Klang, Kuala Langat. 2026 dates still get
-  SGR01–03. Nothing to change on your side if you ask by location and date.
-- **Sabah:** January–May 2027 come from the Sabah mufti's 1448H timetable
-  (same zones, SBH01–09; its source is JAKIM's own falak panel). Those days
-  have `"provisional": true` and are replaced by JAKIM's when it publishes.
-
-If JAKIM later gives Selangor's districts its own codes, the map moves to
-them from a date, the same way. Codes are never reused for another place.
+**JAKIM reused `SGR01`–`SGR03`:** until 31 December 2026 they're the old three
+zones, from 1 January single districts (`SGR02` was Kuala Selangor and Sabak
+Bernam; in 2027 it's Gombak). If your app stores a zone code, look it up again
+from the location after 1 January. Asking by location and date, as below,
+needs no change.
 
 ---
 
