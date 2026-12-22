@@ -21,7 +21,7 @@ impl From<&data_repo::Zone> for Zone {
             zone: value.code.clone(),
             country: value.country.clone(),
             state: value.state.clone(),
-            location: value.location.clone(),
+            location: value.location_today().to_string(),
             timezone: value.timezone.clone(),
         }
     }
@@ -47,7 +47,7 @@ pub async fn get_zones(
     let data = index
         .zones
         .iter()
-        .filter(|z| params.country.as_ref().is_none_or(|c| &z.country == c))
+        .filter(|z| !z.hidden && params.country.as_ref().is_none_or(|c| &z.country == c))
         .map(|z| z.into())
         .collect();
 

@@ -124,7 +124,7 @@ impl Zone {
             zone: zone.code.clone(),
             country: zone.country.clone(),
             state: zone.state.clone(),
-            location: zone.location.clone(),
+            location: zone.location_today().to_string(),
             timezone: zone.timezone.clone(),
             authority: authority(index, zone),
         }
@@ -338,7 +338,7 @@ async fn get_country_zones(
         data: index
             .zones
             .iter()
-            .filter(|z| z.country == country)
+            .filter(|z| z.country == country && !z.hidden)
             .map(|z| Zone::new(z, &index))
             .collect(),
     }))
@@ -347,7 +347,12 @@ async fn get_country_zones(
 async fn get_zones(State(state): State<AppState>) -> Result<Json<List<Zone>>, ApiError> {
     let index = index(&state).await?;
     Ok(Json(List {
-        data: index.zones.iter().map(|z| Zone::new(z, &index)).collect(),
+        data: index
+            .zones
+            .iter()
+            .filter(|z| !z.hidden)
+            .map(|z| Zone::new(z, &index))
+            .collect(),
     }))
 }
 
@@ -406,6 +411,7 @@ async fn get_zone_by_location(
         data: LocatedZone {
             zone: Zone {
                 state: located.state,
+                location: zone.location_on(date.unwrap_or_else(|| zone.today())).to_string(),
                 ..Zone::new(zone, &index)
             },
             district: located.district,
@@ -485,6 +491,8 @@ mod tests {
             location: "Petaling".into(),
             timezone: "Asia/Kuala_Lumpur".into(),
             source: source.map(Into::into),
+            renamed: vec![],
+            hidden: false,
         };
         let jakim = zone("SGR01", None);
         let mufti = zone("MFSGR03", Some("Mufti Selangor"));
@@ -684,7 +692,7 @@ async fn get_prayer_times_by_location(
             country: Some(zone.country.clone()),
             country_name: country.map(|c| c.name.clone()),
             state: Some(located.state),
-            location: Some(zone.location.clone()),
+            location: Some(zone.location_on(from).to_string()),
             timezone: zone.timezone.clone(),
             authority: Some(authority(&index, zone)),
             method: None,

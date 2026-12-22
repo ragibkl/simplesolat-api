@@ -379,13 +379,17 @@ async fn test_v2_methods() {
 
 #[tokio::test]
 async fn test_v2_zone_follows_the_map_in_force_on_the_date() {
-    // Petaling: JAKIM's SGR01 until 2026, Mufti Selangor's district zone
-    // MFSGR03 from 2027-01-01.
+    // Petaling: JAKIM's SGR01 (the old three-zone layout) until 2026, then
+    // JAKIM's district zone SGR03, whose name changes with it (code reused).
     let petaling = |date: &str| serde_json::json!({"lat": 3.0733, "lng": 101.5185, "date": date});
-    for (date, zone) in [("2026-12-31", "SGR01"), ("2027-01-01", "MFSGR03")] {
+    for (date, zone, location) in [
+        ("2026-12-31", "SGR01", "Gombak, Petaling, Sepang, Hulu Langat, Hulu Selangor, S.Alam"),
+        ("2027-01-01", "SGR03", "Petaling"),
+    ] {
         let (status, body) = v2(reqwest::Method::POST, "/v2/zones/by-location", Some(petaling(date))).await;
         assert_eq!(status, 200, "{date}");
         assert_eq!(body["data"]["zone"], zone, "{date}");
+        assert_eq!(body["data"]["location"], location, "{date}");
     }
     let (status, body) = v2(
         reqwest::Method::POST,
@@ -403,8 +407,9 @@ async fn test_v2_zone_follows_the_map_in_force_on_the_date() {
     )
     .await;
     assert_eq!(status, 200);
-    assert_eq!(body["zone"], "MFSGR03");
-    assert_eq!(body["authority"], "Mufti Selangor");
+    assert_eq!(body["zone"], "SGR03");
+    assert_eq!(body["authority"], "JAKIM");
+    assert_eq!(body["location"], "Petaling");
     assert_eq!(body["data"].as_array().unwrap().len(), 31);
 }
 
@@ -419,4 +424,17 @@ async fn test_v2_official_days_are_not_provisional() {
         assert_eq!(status, 200, "{zone}");
         assert!(body["data"].get("provisional").is_none(), "{zone}");
     }
+}
+
+#[tokio::test]
+async fn test_v2_zone_lists_leave_out_hidden_zones() {
+    // Selangor's MFSGR01-09 (same times as JAKIM's SGR01-09 from 2027) are
+    // served by code but not listed.
+    let (status, body) = v2(reqwest::Method::GET, "/v2/countries/MY/zones", None).await;
+    assert_eq!(status, 200);
+    let codes: Vec<&str> = body["data"].as_array().unwrap().iter().filter_map(|z| z["zone"].as_str()).collect();
+    assert!(codes.contains(&"SGR09"));
+    assert!(!codes.iter().any(|c| c.starts_with("MFSGR")));
+    let (status, _) = v2(reqwest::Method::GET, "/v2/zones/MFSGR03", None).await;
+    assert_eq!(status, 200);
 }
