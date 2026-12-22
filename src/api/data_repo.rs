@@ -72,12 +72,47 @@ pub struct Zone {
     /// "Mufti Selangor" for MFSGR01-09); otherwise the country's applies.
     #[serde(default)]
     pub source: Option<String>,
+    /// The zone's place name from a date, when the authority reuses the code
+    /// for another area (JAKIM's SGR01-03 from 2027). `location` is the name
+    /// before the first entry.
+    #[serde(default)]
+    pub renamed: Vec<Renamed>,
+    /// Left out of zone lists, still served by code (Selangor's MFSGR01-09,
+    /// which have the same times as JAKIM's SGR01-09 from 2027).
+    #[serde(default)]
+    pub hidden: bool,
+}
+
+/// A zone's place name from a date (zones/{CC}.yaml `renamed`).
+#[derive(Debug, Deserialize, Clone)]
+pub struct Renamed {
+    pub from: NaiveDate,
+    pub location: String,
 }
 
 impl Zone {
     /// Returns the IANA timezone for this zone.
     pub fn tz(&self) -> chrono_tz::Tz {
         self.timezone.parse().unwrap_or(chrono_tz::Asia::Kuala_Lumpur)
+    }
+
+    /// The zone's place name on `date`.
+    pub fn location_on(&self, date: NaiveDate) -> &str {
+        self.renamed
+            .iter()
+            .filter(|r| r.from <= date)
+            .max_by_key(|r| r.from)
+            .map_or(self.location.as_str(), |r| r.location.as_str())
+    }
+
+    /// Today's date in the zone.
+    pub fn today(&self) -> NaiveDate {
+        chrono::Utc::now().with_timezone(&self.tz()).date_naive()
+    }
+
+    /// The zone's place name today.
+    pub fn location_today(&self) -> &str {
+        self.location_on(self.today())
     }
 }
 
@@ -261,5 +296,23 @@ mod tests {
     async fn test_fetch_zones_unknown_country() {
         let zones = fetch_zones(&client(), BASE_URL, "XX").await.unwrap();
         assert!(zones.is_empty());
+    }
+}
+
+#[cfg(test)]
+mod renamed_tests {
+    use super::*;
+
+    #[test]
+    fn test_location_follows_the_date() {
+        let zone: Zone = serde_yaml::from_str(
+            "code: SGR03\ncountry: MY\nstate: Selangor\nlocation: Klang, Kuala Langat\n\
+             timezone: Asia/Kuala_Lumpur\nrenamed:\n  - from: \"2027-01-01\"\n    location: Petaling\n",
+        )
+        .unwrap();
+        let d = |s: &str| NaiveDate::parse_from_str(s, "%Y-%m-%d").unwrap();
+        assert_eq!(zone.location_on(d("2026-12-31")), "Klang, Kuala Langat");
+        assert_eq!(zone.location_on(d("2027-01-01")), "Petaling");
+        assert_eq!(zone.location_on(d("2030-06-01")), "Petaling");
     }
 }
