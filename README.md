@@ -26,8 +26,7 @@ Yes, you can. There's no need to ask.
   response's `authority` field (JAKIM, MUIS, KHEU, Kemenag, Diyanet and
   others), so name it where you show them. A mention of simplesolat is
   welcome but optional.
-- **Best effort:** the API runs on a home server in Malaysia, with no uptime
-  guarantee, and may be slow from far away. For heavy traffic or lower
+- **Best effort:** the API is run by one person, with no uptime guarantee. For heavy traffic or lower
   latency, use the CDN files or run your own copy. We try hard not to make
   breaking changes.
 - **Cache on the device:** fetch a month and keep it.
@@ -39,32 +38,34 @@ Yes, you can. There's no need to ask.
 ## Quick start
 
 ```bash
-curl -X POST https://api.simplesolat.com/v2/prayer-times/by-location \
+curl -X POST https://api.simplesolat.com/v3/prayer-times/by-location \
   -H "Content-Type: application/json" \
-  -d '{"lat": 3.139, "lng": 101.687, "date": "2026-11-17"}'
+  -d '{"lat": 3.139, "lng": 101.687, "date": "2027-01-15"}'
 ```
 
 ```json
 {
   "source": "official",
-  "zone": "WLY01",
-  "country": "MY",
-  "country_name": "Malaysia",
-  "state": "W.P. Kuala Lumpur",
-  "location": "Kuala Lumpur, Putrajaya",
-  "timezone": "Asia/Kuala_Lumpur",
+  "country": {"code": "MY", "name": "Malaysia"},
+  "area": {"id": "MY-WLY-KUALA-LUMPUR", "name": "Kuala Lumpur", "state": "W.P. Kuala Lumpur"},
   "authority": "JAKIM",
-  "data": [
-    {"date": "2026-11-17", "utc_offset": "+08:00", "imsak": "05:39", "fajr": "05:49",
-     "syuruk": "06:58", "dhuha": "07:23", "dhuhr": "13:01", "asr": "16:23",
-     "maghrib": "18:59", "isha": "20:12"}
+  "method": null,
+  "timezone": "Asia/Kuala_Lumpur",
+  "check_again_after": "2027-01-05",
+  "days": [
+    {"date": "2027-01-15", "utc_offset": "+08:00", "imsak": "06:01", "fajr": "06:11",
+     "syuruk": "07:23", "dhuha": "07:48", "dhuhr": "13:25", "asr": "16:48",
+     "maghrib": "19:23", "isha": "20:36", "provisional": false}
   ]
 }
 ```
 
 Use `"month": "YYYY-MM"` instead of `date` for a whole month. That's usually
-all an app needs: the zone, who publishes its times and the times themselves
-come from one call, so they always match.
+all an app needs: the place, whose times they are and the times themselves come
+from one call, so they always match. More in [API v3](#api-v3).
+
+**Already on v2?** It stays, and you don't have to move. See
+[Moving from v2](#moving-from-v2).
 
 ### 2027: Selangor
 
@@ -80,15 +81,16 @@ Bernam; in 2027 it's Gombak). If your app stores a zone code, look it up again
 from the location after 1 January. Asking by location and date, as below,
 needs no change.
 
-### Malaysia: v2 follows JAKIM
+### Malaysia: v2 follows JAKIM, v3 the state authority
 
 For Malaysia, v2 always answers with JAKIM's zones and times. From 1 January
 2027 Jabatan Mufti Sarawak has 12 zones, but e-Solat still lists 9 for Sarawak
 (checked 28 December 2026), so v2 stays on `SWK01`–`SWK09`. In 2027 the
-mufti's times are earlier than JAKIM's in three areas: around Bario and
-Ba'kelalan (Subuh 6–8 minutes, other times 2–12), Belaga (3–4) and Kapit
-(1–5).
-If JAKIM adopts the new zones, v2 will follow.
+two are within a few minutes of each other in most of Sarawak. The biggest
+differences are inland, where the mufti's times are mostly earlier: Subuh by
+6–8 minutes in Bario and up to 5 in Ba'kelalan, and all times by 3–4 in Belaga
+and 1–5 in Kapit and Song.
+If JAKIM adopts the new zones, v2 will follow. [v3](#api-v3) has the mufti's times.
 
 ---
 
@@ -96,7 +98,7 @@ If JAKIM adopts the new zones, v2 will follow.
 
 | Country | Code | Authority | Zones |
 |---------|------|-----------|-------|
-| Malaysia | `MY` | [JAKIM e-Solat](https://www.e-solat.gov.my) | 60 |
+| Malaysia | `MY` | [JAKIM e-Solat](https://www.e-solat.gov.my) | 66 |
 | Singapore | `SG` | [MUIS](https://data.gov.sg) | 1 |
 | Indonesia | `ID` | [Kemenag](https://equran.id) | 517 |
 | Brunei | `BN` | [KHEU / MORA](https://www.mora.gov.bn) | 4 |
@@ -116,6 +118,153 @@ If JAKIM adopts the new zones, v2 will follow.
 gives the official timetable inside a zone and times calculated the same way
 as the simplesolat app elsewhere (`"source": "calculated"`, with the method
 used). See [Prayer times for a location](#prayer-times-for-a-location).
+
+---
+
+## API v3
+
+Location in, prayer times out. Choose v3 for a new app, or for the state
+authority's times in Malaysia. We only ever add to v3: fields and endpoints
+aren't renamed, removed or given a new meaning. New fields can appear, so have
+your app ignore the ones it doesn't know.
+
+In the answers, `imsak` is a few minutes before fajr (when to stop eating
+before a fast), `syuruk` is sunrise and `dhuha` is the mid-morning prayer.
+JAKIM is Malaysia's federal Islamic department; a mufti's office is a state's
+own religious authority.
+
+| Endpoint | Use it for |
+|----------|------------|
+| `POST /v3/prayer-times/by-location` | the times where your user is |
+| `GET /v3/areas/{id}/prayer-times/month/{YYYY-MM}` | a place your user picked and you saved |
+
+### Times by location
+
+Send `lat`, `lng` and either `month` (`"YYYY-MM"`) or `date` (`"YYYY-MM-DD"`).
+It works anywhere in the world.
+
+```bash
+curl -X POST https://api.simplesolat.com/v3/prayer-times/by-location \
+  -H "Content-Type: application/json" \
+  -d '{"lat": 3.7333, "lng": 115.4667, "month": "2027-01"}'
+```
+
+```json
+{
+  "source": "official",
+  "country": {"code": "MY", "name": "Malaysia"},
+  "area": {"id": "MY-SWK-BARIO", "name": "Bario", "state": "Sarawak"},
+  "authority": "Mufti Sarawak",
+  "method": null,
+  "timezone": "Asia/Kuala_Lumpur",
+  "check_again_after": "2027-01-05",
+  "days": [
+    {"date": "2027-01-01", "utc_offset": "+08:00", "imsak": "05:00", "fajr": "05:10",
+     "syuruk": "06:20", "dhuha": null, "dhuhr": "12:23", "asr": "15:46",
+     "maghrib": "18:23", "isha": "19:34", "provisional": false}
+  ]
+}
+```
+
+(`days` has the whole month; one is shown.) Times are local `"HH:MM"` in
+`timezone`. The date, a time and `utc_offset` make an exact moment, except
+when a time [crosses midnight](#times-that-cross-midnight).
+
+- **Every field is always there**, null when it doesn't apply. `dhuha` is null
+  where the authority doesn't publish it, and `country` is null at sea and in
+  a few places without a country code.
+- **`provisional`** is true when a day comes from a stand-in source until the
+  authority publishes. Ask for that month again later.
+- **`area.id` is permanent.** It's never changed or reused, even when the
+  authority redraws or renumbers its zones. In Malaysia it's our own ID, not a
+  JAKIM code, so don't use it with JAKIM's API. In other countries it's the
+  same code as in v2. Treat it as plain text, capitals
+  included; don't take it apart.
+- **`check_again_after`** is 7 days from today, whichever dates you asked for
+  (the example was asked on 29 December). Keep the answer on the device, and
+  once that date has passed, ask again **with the location**: times get
+  corrected, and an area can be split into two. If the phone is offline, keep
+  showing the times you have and try again later.
+- **`authority`** is whose times these are; show it with the times, but don't
+  write code that depends on its wording. In Malaysia
+  that's the state's mufti where its times or zones differ from JAKIM's,
+  otherwise JAKIM.
+- Outside the official zones, `source` is `"calculated"`, `area` and `authority`
+  are null, and `method` says how, as in v2. This can also happen just off the
+  coast.
+
+### Places your user picks
+
+If your user searches for a place instead of using GPS, get its coordinates
+from your map or place search and ask by location. Save **the coordinates and
+`area.id`** together. The coordinates let you ask again after an area is split;
+the ID alone can't tell you which part the place is in now.
+
+### Months that aren't published yet
+
+Authorities often publish next year's times only late in the year. Until then
+an official area answers `no_prayer_times` (404); keep what you have and try
+again in a day or so. If only part of a month is out, `days` has just those
+days, so look days up by `date` and not by position.
+
+### Times that cross midnight
+
+Far from the equator in summer, isha can fall after midnight, and fajr or
+imsak before it. They stay with the day they belong to, so start from `dhuhr`:
+
+- Going forward (asr, maghrib, isha), a time earlier than the one before it is
+  on the **next** day: maghrib `"20:58"`, isha `"00:02"`.
+- Going back (syuruk, fajr, imsak), a time later than the one after it is on
+  the **previous** day: fajr `"00:04"`, imsak `"23:54"`.
+
+Check this before you set an alarm. It doesn't happen in Malaysia or its
+neighbours.
+
+Near the poles, days when the sun doesn't rise or set can't be calculated and
+are left out of `days`; if that's every day asked for, the answer is
+`cannot_calculate` (422).
+
+### Times for a saved area
+
+```bash
+curl https://api.simplesolat.com/v3/areas/MY-SWK-BARIO/prayer-times/month/2027-01
+```
+
+The answer is the same as by location. An ID keeps working after a split, but
+only for the part that kept it, so ask by location whenever you have one. IDs
+come from by-location answers; a JAKIM code doesn't work here.
+
+There's no call for just a zone, on purpose: times and zones from different
+places don't mix. Errors look like [v2's](#errors):
+
+| Code | Status | What to do |
+|------|--------|------------|
+| `invalid_request`, `invalid_location`, `invalid_date`, `invalid_month` | 400 | fix the request |
+| `area_not_found` | 404 | ask by location to get the ID |
+| `no_prayer_times` | 404 | not published yet: try again in a day or so |
+| `unknown_path`, `method_not_allowed` | 404, 405 | check the address and GET or POST |
+| `cannot_calculate` | 422 | no sunrise or sunset there on those dates |
+| `internal_error` | 500 | our bug: please report it |
+| `data_source_unavailable` | 502 | try again soon |
+
+### Moving from v2
+
+v2 stays, and you don't have to move. If you do:
+
+| v2 `/v2/prayer-times/by-location` | v3 `/v3/prayer-times/by-location` |
+|----|----|
+| `zone` | `area.id` (in Malaysia a different value: replace saved codes by asking by location) |
+| `location` | `area.name` (in Malaysia one district, not the whole zone) |
+| `state` | `area.state` |
+| `country`, `country_name` | `country.code`, `country.name` |
+| `data` | `days` |
+| fields left out when they don't apply | always there, null |
+| `provisional` only when true | always there |
+| Malaysia: JAKIM's times | the state authority's times |
+| Malaysia: `dhuha` always there | null where the state doesn't publish it (Selangor and parts of Sarawak in 2027) |
+
+The request, `source`, `timezone`, `authority`, `method` and each day's times
+have the same names and format as in v2.
 
 ---
 
@@ -158,7 +307,7 @@ same way the simplesolat app does:
 `timezone`; `utc_offset` is that zone's offset on the day, so date + time +
 offset is an exact moment even across daylight saving changes. A day with
 `"provisional": true` comes from a stand-in source until the authority
-publishes (see [2027](#2027-selangor-and-sabah)); fetch it again later.
+publishes; fetch it again later.
 
 The zone is the one in force on the requested date: authorities redraw zones
 from time to time, and the API follows from the date they take effect. A
@@ -174,9 +323,8 @@ kept no further from sunrise and sunset than the middle of the night. Near the
 poles, days when the sun doesn't rise or set are left out; if that's every day
 asked for, the answer is `cannot_calculate` (422).
 
-Isha can fall after midnight (`"00:02"` in London in May). It stays with the
-day whose evening it follows: a time earlier than the one before it belongs to
-the next calendar day.
+In those summers isha can fall after midnight, and fajr or imsak before it; see
+[Times that cross midnight](#times-that-cross-midnight).
 
 ### Prayer times for a zone code
 
@@ -246,8 +394,10 @@ the same place as the zone.
 
 | Code | Status |
 |------|--------|
-| `invalid_date`, `invalid_month`, `invalid_year`, `invalid_location` | 400 |
+| `invalid_request`, `invalid_date`, `invalid_month`, `invalid_year`, `invalid_location` | 400 |
 | `zone_not_found`, `country_not_found`, `no_official_zone`, `no_prayer_times` | 404 |
+| `cannot_calculate` | 422: the sun doesn't rise or set there on those dates |
+| `internal_error` | 500: a bug; please report it |
 | `data_source_unavailable` | 502: simplesolat-data couldn't be reached; try again |
 
 ### Caching

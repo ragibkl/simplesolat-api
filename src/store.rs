@@ -32,7 +32,7 @@ use futures::{StreamExt, future, stream};
 use moka::{Expiry, future::Cache};
 use tokio::sync::{Mutex, RwLock};
 
-use crate::api::data_repo::{self, Country, DataVersion, Error, MappingEntry, PrayerTimeRecord, Zone};
+use crate::api::data_repo::{self, Area, Country, DataVersion, Error, MappingEntry, PrayerTimeRecord, Zone};
 use crate::geo::Shapes;
 
 /// How long a month's last good copy is kept to serve when refetching fails.
@@ -48,6 +48,8 @@ pub struct Index {
     /// Sorted by zone code.
     pub zones: Vec<Zone>,
     by_code: HashMap<String, usize>,
+    /// Areas by ID, for the countries that have an area table.
+    areas: HashMap<String, Area>,
 }
 
 impl Index {
@@ -63,7 +65,22 @@ impl Index {
             countries,
             zones,
             by_code,
+            areas: HashMap::new(),
         }
+    }
+
+    pub(crate) fn with_areas(mut self, areas: Vec<Area>) -> Self {
+        self.areas = areas.into_iter().map(|a| (a.id.clone(), a)).collect();
+        self
+    }
+
+    pub fn area(&self, id: &str) -> Option<&Area> {
+        self.areas.get(id)
+    }
+
+    /// Whether the country has an area table (its zone codes aren't IDs).
+    pub fn has_areas(&self, country: &str) -> bool {
+        self.areas.values().any(|a| a.country == country)
     }
 
     pub fn zone(&self, code: &str) -> Option<&Zone> {
@@ -106,8 +123,18 @@ const WORLD_MAP: &str = "geojson/world-adm0-20261028.json";
 /// (Manama, Malé), so take the nearest country within about 20 km.
 const COUNTRY_NEARBY_STEPS_DEG: [f64; 4] = [0.02, 0.05, 0.1, 0.2];
 
+/// The apps' map of a country with an area table: shape -> area.
+struct AreaMap {
+    country: String,
+    shape_property: String,
+    shapes: Arc<Shapes>,
+    /// Shape property value -> area ID.
+    areas: HashMap<String, String>,
+}
+
 pub struct Maps {
     countries: Vec<CountryMap>,
+    areas: Vec<AreaMap>,
     world: Shapes,
     pub methods: crate::calc::MethodsDoc,
 }
@@ -140,7 +167,45 @@ pub struct Located {
     pub district: Option<String>,
 }
 
+/// What v3 finds for a location.
+pub enum LocatedArea {
+    /// An area ID from the country's area table.
+    Area(String),
+    /// Elsewhere the zone is the area.
+    Zone(Located),
+}
+
+/// The exact point first, then the nearest places within about 4 km.
+fn at_or_near<T>(lat: f64, lng: f64, find: impl Fn(f64, f64) -> Option<T>) -> Option<T> {
+    find(lat, lng).or_else(|| {
+        NEARBY_STEPS_DEG.iter().find_map(|step| {
+            DIRECTIONS
+                .iter()
+                .find_map(|(d_lat, d_lng)| find(lat + d_lat * step, lng + d_lng * step))
+        })
+    })
+}
+
 impl Maps {
+    /// The area for the point, if it's in an official zone: like `locate`,
+    /// but on the apps' map for countries with an area table.
+    pub fn locate_area(&self, lat: f64, lng: f64, date: NaiveDate) -> Option<LocatedArea> {
+        at_or_near(lat, lng, |lat, lng| {
+            for map in &self.areas {
+                if let Some(shape) = map.shapes.find(lng, lat) {
+                    let id = map.areas.get(shape.property(&map.shape_property)?)?;
+                    return Some(LocatedArea::Area(id.clone()));
+                }
+            }
+            let located = self.locate_exact(lat, lng, Some(date))?;
+            // A country with areas never answers with a zone.
+            if self.areas.iter().any(|m| m.country == located.country) {
+                return None;
+            }
+            Some(LocatedArea::Zone(located))
+        })
+    }
+
     /// The official zone for the point, if any. On a beach, a pier or a
     /// stilt village the point can sit just outside the district maps
     /// (Kukup, Pulau Perhentian), so like the app, take the nearest district
@@ -150,13 +215,7 @@ impl Maps {
     /// a date, like Selangor's districts from 2027); without a date, today in
     /// the country.
     pub fn locate(&self, lat: f64, lng: f64, date: Option<NaiveDate>) -> Option<Located> {
-        self.locate_exact(lat, lng, date).or_else(|| {
-            NEARBY_STEPS_DEG.iter().find_map(|step| {
-                DIRECTIONS
-                    .iter()
-                    .find_map(|(d_lat, d_lng)| self.locate_exact(lat + d_lat * step, lng + d_lng * step, date))
-            })
-        })
+        at_or_near(lat, lng, |lat, lng| self.locate_exact(lat, lng, date))
     }
 
     /// The country of a point (ISO 3166-1 alpha-2 and name), or None at sea.
@@ -327,18 +386,25 @@ impl DataStore {
 
         // Owned inputs: borrowing closures here make the handler futures !Send.
         let codes: Vec<String> = countries.iter().map(|c| c.code.clone()).collect();
-        let zone_lists: Vec<Result<Vec<Zone>, Error>> = stream::iter(codes)
+        let lists: Vec<Result<(Vec<Zone>, Vec<Area>), Error>> = stream::iter(codes)
             .map(|code| {
                 let client = self.client.clone();
                 let base_url = self.base_url.clone();
-                async move { data_repo::fetch_zones(&client, &base_url, &code).await }
+                async move {
+                    futures::try_join!(
+                        data_repo::fetch_zones(&client, &base_url, &code),
+                        data_repo::fetch_areas(&client, &base_url, &code),
+                    )
+                }
             })
             .buffered(ZONE_FETCH_CONCURRENCY)
             .collect()
             .await;
-        let mut zones = Vec::new();
-        for list in zone_lists {
-            zones.extend(list?);
+        let (mut zones, mut areas) = (Vec::new(), Vec::new());
+        for list in lists {
+            let (z, a) = list?;
+            zones.extend(z);
+            areas.extend(a);
         }
         // Never cache an empty index: every zone lookup would 404 for a day.
         if zones.is_empty() {
@@ -346,11 +412,12 @@ impl DataStore {
         }
 
         tracing::info!(
-            "loaded {} countries, {} zones",
+            "loaded {} countries, {} zones, {} areas",
             countries.len(),
-            zones.len()
+            zones.len(),
+            areas.len()
         );
-        Ok(Arc::new(Index::new(countries, zones)))
+        Ok(Arc::new(Index::new(countries, zones).with_areas(areas)))
     }
 
     /// The maps for finding a location's zone, loading them if they aren't
@@ -374,7 +441,7 @@ impl DataStore {
     async fn load_maps(&self) -> Result<Arc<Maps>, Error> {
         let index = self.index().await.map_err(|e| e.to_string())?;
         let countries: Vec<Country> = index.countries.clone();
-        let loaded: Vec<Result<CountryMap, Error>> = stream::iter(countries)
+        let loaded: Vec<Result<(CountryMap, Option<AreaMap>), Error>> = stream::iter(countries)
             .map(|country| {
                 let client = self.client.clone();
                 let tz = index
@@ -383,6 +450,12 @@ impl DataStore {
                     .find(|z| z.country == country.code)
                     .map(|z| z.tz())
                     .unwrap_or(chrono_tz::UTC);
+                let areas: HashMap<String, String> = index
+                    .areas
+                    .values()
+                    .filter(|a| a.country == country.code)
+                    .map(|a| (a.shape.clone(), a.id.clone()))
+                    .collect();
                 async move {
                     let dated: Vec<(Option<NaiveDate>, String, String)> = if country.maps.is_empty() {
                         vec![(None, country.geojson.clone(), country.mapping.clone())]
@@ -406,18 +479,37 @@ impl DataStore {
                         let mapping = data_repo::fetch_mapping(&client, &mapping_url).await?;
                         versions.push(MapVersion { from, shapes, mapping });
                     }
-                    Ok(CountryMap {
+                    let area_map = if areas.is_empty() {
+                        None
+                    } else {
+                        let shapes = match shapes_by_url.get(&country.geojson) {
+                            Some(shapes) => shapes.clone(),
+                            None => Arc::new(Shapes::from_geojson(
+                                data_repo::fetch_geojson(&client, &country.geojson).await?,
+                            )),
+                        };
+                        Some(AreaMap {
+                            country: country.code.clone(),
+                            shape_property: country.shape_property.clone(),
+                            shapes,
+                            areas,
+                        })
+                    };
+                    let map = CountryMap {
                         code: country.code,
                         shape_property: country.shape_property,
                         tz,
                         versions,
-                    })
+                    };
+                    Ok((map, area_map))
                 }
             })
             .buffered(ZONE_FETCH_CONCURRENCY)
             .collect()
             .await;
-        let countries = loaded.into_iter().collect::<Result<Vec<_>, _>>()?;
+        let (countries, areas): (Vec<_>, Vec<_>) =
+            loaded.into_iter().collect::<Result<Vec<_>, _>>()?.into_iter().unzip();
+        let areas: Vec<AreaMap> = areas.into_iter().flatten().collect();
         tracing::info!(
             "loaded maps for {} countries, {} districts",
             countries.len(),
@@ -430,7 +522,7 @@ impl DataStore {
         )?;
         let world = Shapes::from_geojson(world);
         tracing::info!("loaded the world map, {} countries, and {} methods", world.len(), methods.methods.len());
-        Ok(Arc::new(Maps { countries, world, methods }))
+        Ok(Arc::new(Maps { countries, areas, world, methods }))
     }
 
     async fn month(&self, zone: &Zone, year: i32, month: u32) -> Result<Month, Arc<Error>> {
@@ -687,7 +779,7 @@ mod tests {
         store.refresh_if_changed().await.unwrap();
         assert_eq!(zone(&store).await.location, "New");
         maghrib(&store, &z).await;
-        assert_eq!(cdn.hits.load(Ordering::SeqCst) - before, 3, "version, countries and zones");
+        assert_eq!(cdn.hits.load(Ordering::SeqCst) - before, 4, "version, countries, zones and areas");
     }
 
     #[tokio::test]
@@ -736,6 +828,7 @@ mod tests {
                     MapVersion { from: Some(date(2027, 1, 1)), shapes, mapping: mapping("MFSGR03") },
                 ],
             }],
+            areas: vec![],
             world: Shapes::from_geojson(world),
             methods: serde_yaml::from_str("default: X\nmethods: {}\ncountries: {}\n").unwrap(),
         }

@@ -56,7 +56,7 @@ pub struct ApiError {
 }
 
 impl ApiError {
-    fn new(status: StatusCode, code: &'static str, message: impl Into<String>) -> Self {
+    pub(super) fn new(status: StatusCode, code: &'static str, message: impl Into<String>) -> Self {
         Self {
             status,
             code,
@@ -64,15 +64,15 @@ impl ApiError {
         }
     }
 
-    fn bad_request(code: &'static str, message: impl Into<String>) -> Self {
+    pub(super) fn bad_request(code: &'static str, message: impl Into<String>) -> Self {
         Self::new(StatusCode::BAD_REQUEST, code, message)
     }
 
-    fn not_found(code: &'static str, message: impl Into<String>) -> Self {
+    pub(super) fn not_found(code: &'static str, message: impl Into<String>) -> Self {
         Self::new(StatusCode::NOT_FOUND, code, message)
     }
 
-    fn data_source() -> Self {
+    pub(super) fn data_source() -> Self {
         Self::new(
             StatusCode::BAD_GATEWAY,
             "data_source_unavailable",
@@ -159,7 +159,7 @@ pub struct PrayerTimes {
     pub provisional: bool,
 }
 
-fn hhmm(t: NaiveTime) -> String {
+pub(super) fn hhmm(t: NaiveTime) -> String {
     t.format("%H:%M").to_string()
 }
 
@@ -202,7 +202,7 @@ pub struct One<T> {
 // Helpers
 
 /// The zone's own source if it has one, otherwise its country's.
-fn authority(index: &Index, zone: &data_repo::Zone) -> String {
+pub(super) fn authority(index: &Index, zone: &data_repo::Zone) -> String {
     if let Some(source) = &zone.source {
         return source.clone();
     }
@@ -214,7 +214,7 @@ fn authority(index: &Index, zone: &data_repo::Zone) -> String {
         .unwrap_or_default()
 }
 
-async fn index(state: &AppState) -> Result<Arc<Index>, ApiError> {
+pub(super) async fn index(state: &AppState) -> Result<Arc<Index>, ApiError> {
     state.store.index().await.map_err(|e| {
         tracing::error!("failed to load zone index: {}", e);
         ApiError::data_source()
@@ -243,7 +243,7 @@ fn find_country<'a>(index: &'a Index, code: &str) -> Result<&'a data_repo::Count
         })
 }
 
-async fn times(
+pub(super) async fn times(
     state: &AppState,
     zone: &data_repo::Zone,
     from: NaiveDate,
@@ -269,14 +269,14 @@ async fn times(
     Ok(records.iter().map(PrayerTimes::from).collect())
 }
 
-fn parse_date(s: &str) -> Result<NaiveDate, ApiError> {
+pub(super) fn parse_date(s: &str) -> Result<NaiveDate, ApiError> {
     NaiveDate::parse_from_str(s, "%Y-%m-%d").map_err(|_| {
         ApiError::bad_request("invalid_date", "date must be YYYY-MM-DD, e.g. 2026-10-25")
     })
 }
 
 /// First and last day of a "YYYY-MM" month.
-fn parse_month(s: &str) -> Result<(NaiveDate, NaiveDate), ApiError> {
+pub(super) fn parse_month(s: &str) -> Result<(NaiveDate, NaiveDate), ApiError> {
     let bad = || ApiError::bad_request("invalid_month", "month must be YYYY-MM, e.g. 2026-10");
     let (y, m) = s.split_once('-').ok_or_else(bad)?;
     if y.len() != 4 || m.len() != 2 {
@@ -628,7 +628,7 @@ pub struct PrayerTimesAtLocation {
     pub data: Vec<DayAtLocation>,
 }
 
-fn day_at(times: PrayerTimes, tz: chrono_tz::Tz) -> DayAtLocation {
+pub(super) fn day_at(times: PrayerTimes, tz: chrono_tz::Tz) -> DayAtLocation {
     DayAtLocation {
         date: times.date,
         utc_offset: crate::calc::utc_offset(tz, times.date),
@@ -644,6 +644,55 @@ fn day_at(times: PrayerTimes, tz: chrono_tz::Tz) -> DayAtLocation {
             provisional: times.provisional,
         },
     }
+}
+
+pub(super) struct Calculated {
+    pub country: Option<crate::store::WorldCountry>,
+    pub method: MethodInfo,
+    pub tz: chrono_tz::Tz,
+    pub data: Vec<DayAtLocation>,
+}
+
+/// Times for a place outside the official zones, by its country's method.
+pub(super) fn calculate_at(
+    maps: &crate::store::Maps,
+    lat: f64,
+    lng: f64,
+    from: NaiveDate,
+    to: NaiveDate,
+) -> Result<Calculated, ApiError> {
+    let country = maps.country(lat, lng);
+    let (code, def) = maps.methods.method_for(country.as_ref().map(|c| c.code.as_str()));
+    let tz: chrono_tz::Tz = TZ_FINDER.get_tz_name(lng, lat).parse().unwrap_or(chrono_tz::UTC);
+    let mut data = Vec::new();
+    let mut date = from;
+    while date <= to {
+        let calculated = crate::calc::calculate(lat, lng, date, tz, def);
+        data.extend(calculated.map(|day| DayAtLocation {
+            date: day.date,
+            utc_offset: day.utc_offset,
+            times: PrayerTimesNoDate {
+                imsak: hhmm(day.imsak),
+                fajr: hhmm(day.fajr),
+                syuruk: hhmm(day.syuruk),
+                dhuha: None,
+                dhuhr: hhmm(day.dhuhr),
+                asr: hhmm(day.asr),
+                maghrib: hhmm(day.maghrib),
+                isha: hhmm(day.isha),
+                provisional: false,
+            },
+        }));
+        date = date.succ_opt().expect("valid date");
+    }
+    if data.is_empty() {
+        return Err(ApiError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "cannot_calculate",
+            "the sun doesn't rise or set here then, so the prayer times can't be calculated",
+        ));
+    }
+    Ok(Calculated { country, method: MethodInfo::new(code, def), tz, data })
 }
 
 /// POST so the location stays out of URLs and logs, like by-location.
@@ -700,38 +749,7 @@ async fn get_prayer_times_by_location(
         }));
     }
 
-    let country = maps.country(req.lat, req.lng);
-    let (code, def) = maps.methods.method_for(country.as_ref().map(|c| c.code.as_str()));
-    let tz_name = TZ_FINDER.get_tz_name(req.lng, req.lat);
-    let tz: chrono_tz::Tz = tz_name.parse().unwrap_or(chrono_tz::UTC);
-    let mut data = Vec::new();
-    let mut date = from;
-    while date <= to {
-        let calculated = crate::calc::calculate(req.lat, req.lng, date, tz, def);
-        data.extend(calculated.map(|day| DayAtLocation {
-            date: day.date,
-            utc_offset: day.utc_offset,
-            times: PrayerTimesNoDate {
-                imsak: hhmm(day.imsak),
-                fajr: hhmm(day.fajr),
-                syuruk: hhmm(day.syuruk),
-                dhuha: None,
-                dhuhr: hhmm(day.dhuhr),
-                asr: hhmm(day.asr),
-                maghrib: hhmm(day.maghrib),
-                isha: hhmm(day.isha),
-                provisional: false,
-            },
-        }));
-        date = date.succ_opt().expect("valid date");
-    }
-    if data.is_empty() {
-        return Err(ApiError::new(
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "cannot_calculate",
-            "the sun doesn't rise or set here then, so the prayer times can't be calculated",
-        ));
-    }
+    let Calculated { country, method, tz, data } = calculate_at(&maps, req.lat, req.lng, from, to)?;
     Ok(Json(PrayerTimesAtLocation {
         source: "calculated".to_string(),
         zone: None,
@@ -741,7 +759,7 @@ async fn get_prayer_times_by_location(
         location: None,
         timezone: tz.name().to_string(),
         authority: None,
-        method: Some(MethodInfo::new(code, def)),
+        method: Some(method),
         data,
     }))
 }
