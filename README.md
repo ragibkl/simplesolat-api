@@ -92,6 +92,10 @@ differences are inland, where the mufti's times are mostly earlier: Subuh by
 and 1–5 in Kapit and Song.
 If JAKIM adopts the new zones, v2 will follow. [v3](#api-v3) has the mufti's times.
 
+Where the state's own times differ on the days you asked for, v2's by-location
+answer has a `note` that says so. It's for people to read; your app can ignore
+it.
+
 ---
 
 ## Countries
@@ -187,8 +191,9 @@ when a time [crosses midnight](#times-that-cross-midnight).
   showing the times you have and try again later.
 - **`authority`** is whose times these are; show it with the times, but don't
   write code that depends on its wording. In Malaysia
-  that's the state's mufti where its times or zones differ from JAKIM's,
-  otherwise JAKIM.
+  that's the state's mufti where its times differ from JAKIM's, otherwise JAKIM.
+  A few places, like Igan in Sarawak, get JAKIM's times for the zone next door,
+  because that's where the mufti puts them.
 - Outside the official zones, `source` is `"calculated"`, `area` and `authority`
   are null, and `method` says how, as in v2. This can also happen just off the
   coast.

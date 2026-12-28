@@ -46,6 +46,7 @@ fn cdn(base: &str, path: &str) -> Option<String> {
         "/prayer-times/MY/MY-SWK-MIRI/2026-12.json" => month("2026-12-31", "18:20", true),
         "/prayer-times/MY/MY-SWK-MIRI/2027-01.json" => month("2027-01-01", "18:21", true),
         "/prayer-times/MY/MY-SWK-BARIO/2027-01.json" => month("2027-01-01", "18:11", false),
+        "/prayer-times/MY/SWK02/2026-12.json" => month("2026-12-31", "18:20", true),
         "/prayer-times/MY/SWK02/2027-01.json" => month("2027-01-01", "18:25", true),
         "/prayer-times/XX/XX01/2027-07.json" => month("2027-07-01", "20:40", false),
         _ => return None,
@@ -243,4 +244,23 @@ async fn absurd_dates_dont_crash() {
         let (status, a) = locate(&api, json!({"lat": 40, "lng": 50, "date": date})).await;
         assert_ne!(status, 500, "{date} {a}");
     }
+}
+
+#[tokio::test]
+async fn v2_says_when_the_states_times_differ() {
+    let api = api().await;
+    let v2 = |date: &'static str| {
+        let request = reqwest::Client::new()
+            .post(format!("{api}/v2/prayer-times/by-location"))
+            .json(&json!({"lat": 1.5, "lng": 2.5, "month": date}));
+        async move { request.send().await.unwrap().json::<Value>().await.unwrap() }
+    };
+    let a = v2("2027-01").await;
+    assert_eq!(a["zone"], "SWK02");
+    assert_eq!(a["data"][0]["maghrib"], "18:25", "v2 stays on JAKIM's times");
+    let note = a["note"].as_str().unwrap();
+    assert!(note.contains("SWK02") && note.contains("/v3/"), "{note}");
+    // JAKIM is the source then: no note.
+    let a = v2("2026-12").await;
+    assert!(a["data"].is_array() && a.get("note").is_none(), "{a}");
 }

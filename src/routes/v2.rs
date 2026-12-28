@@ -625,7 +625,47 @@ pub struct PrayerTimesAtLocation {
     pub authority: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub method: Option<MethodInfo>,
+    /// Only where the state's own times differ from these: where to get them.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
     pub data: Vec<DayAtLocation>,
+}
+
+/// v2 follows JAKIM in Malaysia. Where the state authority's times (v3)
+/// differ on these days, a note that says so. Never fails the request.
+async fn state_note(
+    state: &AppState,
+    index: &Index,
+    maps: &crate::store::Maps,
+    (lat, lng): (f64, f64),
+    zone: &data_repo::Zone,
+    days: &[PrayerTimes],
+) -> Option<String> {
+    let (from, to) = (days.first()?.date, days.last()?.date);
+    let crate::store::LocatedArea::Area(id) = maps.locate_area(lat, lng, from)? else {
+        return None;
+    };
+    let area = index.area(&id)?;
+    // The same timetable: nothing to compare. (A different one can still be
+    // JAKIM's: the mufti puts Igan in the zone next door.)
+    if area.zone_on(from)? == zone.code {
+        return None;
+    }
+    let file = data_repo::Zone { code: area.id.clone(), ..zone.clone() };
+    let theirs = state.store.prayer_times(&file, from, to).await.ok()?;
+    let differ = theirs.iter().map(PrayerTimes::from).any(|t| {
+        days.iter().any(|d| {
+            d.date == t.date
+                && [&d.imsak, &d.fajr, &d.syuruk, &d.dhuhr, &d.asr, &d.maghrib, &d.isha]
+                    != [&t.imsak, &t.fajr, &t.syuruk, &t.dhuhr, &t.asr, &t.maghrib, &t.isha]
+        })
+    });
+    differ.then(|| {
+        format!(
+            "These are the times of JAKIM's zone {}. The state religious authority's times for this place are different: get them from /v3/prayer-times/by-location",
+            zone.code
+        )
+    })
 }
 
 pub(super) fn day_at(times: PrayerTimes, tz: chrono_tz::Tz) -> DayAtLocation {
@@ -732,6 +772,7 @@ async fn get_prayer_times_by_location(
         let zone = find_zone(&index, &located.zone)?;
         let tz = zone.tz();
         let days = times(&state, zone, from, to).await?;
+        let note = state_note(&state, &index, &maps, (req.lat, req.lng), zone, &days).await;
         let country = find_country(&index, &zone.country).ok();
         return Ok(Json(PrayerTimesAtLocation {
             source: "official".to_string(),
@@ -743,6 +784,7 @@ async fn get_prayer_times_by_location(
             timezone: zone.timezone.clone(),
             authority: Some(authority(&index, zone)),
             method: None,
+            note,
             data: days.into_iter().map(|d| day_at(d, tz)).collect(),
         }));
     }
@@ -758,6 +800,7 @@ async fn get_prayer_times_by_location(
         timezone: tz.name().to_string(),
         authority: None,
         method: Some(method),
+        note: None,
         data,
     }))
 }
