@@ -15,7 +15,7 @@
 //!   are never cached: if a refetch fails, the last good copy (kept for
 //!   `STALE_RETENTION`) is served instead.
 //! - Maps (each country's GeoJSON + mapping, for finding the zone of a GPS
-//!   location): loaded together on the first location lookup, kept like the
+//!   location): loaded together at startup, kept like the
 //!   zone index (`index_ttl`, last good copy on failure). About 28 MB of
 //!   GeoJSON in all; Turkey's is the largest. A country with dated `maps`
 //!   keeps every version (a GeoJSON shared by versions is loaded once), and a
@@ -37,6 +37,8 @@ use crate::geo::Shapes;
 
 /// How long a month's last good copy is kept to serve when refetching fails.
 const STALE_RETENTION: Duration = Duration::from_secs(30 * 86400);
+/// No official times are older than this.
+const FIRST_YEAR: i32 = 2020;
 /// Month cache size. A month file is ~3 KB of JSON: tens of MB per cache.
 const MONTH_CACHE_CAPACITY: u64 = 20_000;
 /// How many country zone files an index refresh fetches in parallel.
@@ -315,6 +317,34 @@ impl DataStore {
         }
     }
 
+    /// Loads the zone index and maps (and notes the data version) so the first
+    /// request doesn't wait for them, trying until it works.
+    pub async fn warm_up(&self) {
+        while let Err(e) = self.load_all().await {
+            tracing::warn!("loading the zones and maps failed, trying again in 10s: {}", e);
+            tokio::time::sleep(Duration::from_secs(10)).await;
+        }
+    }
+
+    async fn load_all(&self) -> Result<(), Arc<Error>> {
+        // The version first: if the data changes while the lists load, the
+        // next check sees a newer version and refreshes them.
+        {
+            let mut version = self.version.lock().await;
+            if version.is_none() {
+                *version = data_repo::fetch_version(&self.client, &self.base_url).await.ok();
+            }
+        }
+        self.index().await?;
+        self.maps().await?;
+        Ok(())
+    }
+
+    /// Whether the zones and maps are loaded, so requests can be answered.
+    pub async fn is_ready(&self) -> bool {
+        self.last_maps.read().await.is_some()
+    }
+
     /// Checks the data version every `interval`, forever.
     pub async fn watch_version(&self, interval: Duration) {
         let mut ticks = tokio::time::interval(interval);
@@ -333,6 +363,14 @@ impl DataStore {
         let latest = data_repo::fetch_version(&self.client, &self.base_url).await?;
         let mut version = self.version.lock().await;
         if version.as_ref() == Some(&latest) {
+            // Still current: renew them, so no request waits for a reload
+            // when their cache time runs out.
+            if let Some(index) = self.last_index.read().await.clone() {
+                self.index.insert((), index).await;
+            }
+            if let Some(maps) = self.last_maps.read().await.clone() {
+                self.maps.insert((), maps).await;
+            }
             return Ok(());
         }
         let lists_changed = version.as_ref().is_none_or(|v| v.lists != latest.lists);
@@ -574,6 +612,8 @@ impl DataStore {
         let months: Vec<Month> = future::try_join_all(
             months_between(from, to)
                 .into_iter()
+                // Nobody publishes times for these years: don't ask the CDN.
+                .filter(|(year, _)| (FIRST_YEAR..=Utc::now().year() + 2).contains(year))
                 .map(|(year, month)| self.month(zone, year, month)),
         )
         .await?;
@@ -748,6 +788,19 @@ mod tests {
     async fn maghrib(store: &DataStore, z: &Zone) -> String {
         let records = store.prayer_times(z, date(2026, 1, 1), date(2026, 1, 31)).await.unwrap();
         records[0].maghrib.format("%H:%M").to_string()
+    }
+
+    #[tokio::test]
+    async fn test_unchanged_version_renews_the_index() {
+        let (cdn, url) = mock_cdn().await;
+        let store = DataStore::new(url, Duration::from_millis(600), LONG, LONG);
+        store.refresh_if_changed().await.unwrap();
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        store.refresh_if_changed().await.unwrap();
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        let hits = cdn.hits.load(Ordering::SeqCst);
+        store.index().await.unwrap();
+        assert_eq!(cdn.hits.load(Ordering::SeqCst), hits, "still cached");
     }
 
     #[tokio::test]

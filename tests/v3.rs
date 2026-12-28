@@ -60,6 +60,10 @@ async fn serve(router: Router) -> String {
 }
 
 async fn api() -> String {
+    api_and_store().await.0
+}
+
+async fn api_and_store() -> (String, Arc<simplesolat_api::store::DataStore>) {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
     let files = base.clone();
@@ -73,8 +77,8 @@ async fn api() -> String {
         }
     });
     tokio::spawn(async move { axum::serve(listener, fake).await.unwrap() });
-    let store = simplesolat_api::store::DataStore::new(base, LONG, LONG, LONG);
-    serve(simplesolat_api::routes::create_app_router(Arc::new(store))).await
+    let store = Arc::new(simplesolat_api::store::DataStore::new(base, LONG, LONG, LONG));
+    (serve(simplesolat_api::routes::create_app_router(store.clone())).await, store)
 }
 
 async fn locate(api: &str, body: Value) -> (u16, Value) {
@@ -221,4 +225,22 @@ async fn near_the_poles_days_without_a_sunrise_are_left_out() {
     assert!(status == 200 && (1..31).contains(&days), "{days}");
     let (status, a) = locate(&api, json!({"lat": 69.65, "lng": 18.95, "date": "2027-06-21"})).await;
     assert_eq!((status, a["error"]["code"].as_str().unwrap()), (422, "cannot_calculate"));
+}
+
+#[tokio::test]
+async fn it_is_ready_once_the_maps_are_loaded() {
+    let (api, store) = api_and_store().await;
+    let ready = || async { reqwest::get(format!("{api}/ready")).await.unwrap().status().as_u16() };
+    assert_eq!(ready().await, 503);
+    store.warm_up().await;
+    assert_eq!(ready().await, 200);
+}
+
+#[tokio::test]
+async fn absurd_dates_dont_crash() {
+    let api = api().await;
+    for date in ["+262142-12-31", "-262143-01-01", "+99999-01-01"] {
+        let (status, a) = locate(&api, json!({"lat": 40, "lng": 50, "date": date})).await;
+        assert_ne!(status, 500, "{date} {a}");
+    }
 }

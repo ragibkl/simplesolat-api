@@ -665,8 +665,7 @@ pub(super) fn calculate_at(
     let (code, def) = maps.methods.method_for(country.as_ref().map(|c| c.code.as_str()));
     let tz: chrono_tz::Tz = TZ_FINDER.get_tz_name(lng, lat).parse().unwrap_or(chrono_tz::UTC);
     let mut data = Vec::new();
-    let mut date = from;
-    while date <= to {
+    for date in from.iter_days().take_while(|d| *d <= to) {
         let calculated = crate::calc::calculate(lat, lng, date, tz, def);
         data.extend(calculated.map(|day| DayAtLocation {
             date: day.date,
@@ -683,7 +682,6 @@ pub(super) fn calculate_at(
                 provisional: false,
             },
         }));
-        date = date.succ_opt().expect("valid date");
     }
     if data.is_empty() {
         return Err(ApiError::new(

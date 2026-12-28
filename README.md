@@ -363,8 +363,7 @@ optionally `"date": "YYYY-MM-DD"` for the zone in force on that date
 ```
 
 It's a POST so the location stays out of URLs, caches and logs; the API
-doesn't log it. Lookups use the same district maps as the simplesolat app. The
-first lookup after a restart loads the maps and takes a few seconds.
+doesn't log it. Lookups use the same district maps as the simplesolat app.
 
 ### Zones and countries
 
@@ -410,8 +409,7 @@ memory.
   and refreshes what changed: the zones and maps, the prayer times, or both.
   The cache times below are the fallback for when that file can't be read.
 - **Zones and countries**: cached for `ZONES_CACHE_TTL`.
-- **District maps** (for `by-location`): loaded together on the first lookup,
-  cached for `ZONES_CACHE_TTL`.
+- **District maps** (for `by-location`): loaded together at startup, cached for `ZONES_CACHE_TTL`.
 - **Prayer times**: one cache entry per month file. Published months are cached
   for `PRAYER_TIMES_CACHE_TTL`; months not published yet for the shorter
   `PRAYER_TIMES_MISSING_CACHE_TTL`, so new months show up sooner.
@@ -435,6 +433,7 @@ Kept for simplesolat app 1.0.x installs. New code should use v2.
 | `GET /zones?country=MY` | zones |
 | `GET /countries` | countries with GeoJSON and mapping URLs |
 | `GET /health` | `{"service": "simplesolat-api", "status": "ok"}` (doesn't touch the CDN) |
+| `GET /ready` | 200 once the zones and maps are loaded, 503 before (use it as the readiness check of your own copy) |
 
 ---
 
