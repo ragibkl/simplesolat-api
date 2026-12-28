@@ -26,8 +26,7 @@ Yes, you can. There's no need to ask.
   response's `authority` field (JAKIM, MUIS, KHEU, Kemenag, Diyanet and
   others), so name it where you show them. A mention of simplesolat is
   welcome but optional.
-- **Best effort:** the API runs on a home server in Malaysia, with no uptime
-  guarantee, and may be slow from far away. For heavy traffic or lower
+- **Best effort:** the API is run by one person, with no uptime guarantee. For heavy traffic or lower
   latency, use the CDN files or run your own copy. We try hard not to make
   breaking changes.
 - **Cache on the device:** fetch a month and keep it.
@@ -39,32 +38,34 @@ Yes, you can. There's no need to ask.
 ## Quick start
 
 ```bash
-curl -X POST https://api.simplesolat.com/v2/prayer-times/by-location \
+curl -X POST https://api.simplesolat.com/v3/prayer-times/by-location \
   -H "Content-Type: application/json" \
-  -d '{"lat": 3.139, "lng": 101.687, "date": "2026-11-17"}'
+  -d '{"lat": 3.139, "lng": 101.687, "date": "2027-01-15"}'
 ```
 
 ```json
 {
   "source": "official",
-  "zone": "WLY01",
-  "country": "MY",
-  "country_name": "Malaysia",
-  "state": "W.P. Kuala Lumpur",
-  "location": "Kuala Lumpur, Putrajaya",
-  "timezone": "Asia/Kuala_Lumpur",
+  "country": {"code": "MY", "name": "Malaysia"},
+  "area": {"id": "MY-WLY-KUALA-LUMPUR", "name": "Kuala Lumpur", "state": "W.P. Kuala Lumpur"},
   "authority": "JAKIM",
-  "data": [
-    {"date": "2026-11-17", "utc_offset": "+08:00", "imsak": "05:39", "fajr": "05:49",
-     "syuruk": "06:58", "dhuha": "07:23", "dhuhr": "13:01", "asr": "16:23",
-     "maghrib": "18:59", "isha": "20:12"}
+  "method": null,
+  "timezone": "Asia/Kuala_Lumpur",
+  "check_again_after": "2027-01-22",
+  "days": [
+    {"date": "2027-01-15", "utc_offset": "+08:00", "imsak": "06:01", "fajr": "06:11",
+     "syuruk": "07:23", "dhuha": "07:48", "dhuhr": "13:25", "asr": "16:48",
+     "maghrib": "19:23", "isha": "20:36", "provisional": false}
   ]
 }
 ```
 
 Use `"month": "YYYY-MM"` instead of `date` for a whole month. That's usually
-all an app needs: the zone, who publishes its times and the times themselves
-come from one call, so they always match.
+all an app needs: the place, whose times they are and the times themselves come
+from one call, so they always match. More in [API v3](#api-v3).
+
+**Already on v2?** It stays, and you don't have to move. See
+[Moving from v2](#moving-from-v2).
 
 ### 2027: Selangor
 
@@ -121,11 +122,24 @@ used). See [Prayer times for a location](#prayer-times-for-a-location).
 
 ## API v3
 
-Location in, prayer times out. v2 stays as it is; choose v3 for a new app, or
-for the state authority's times in Malaysia.
+Location in, prayer times out. Choose v3 for a new app, or for the state
+authority's times in Malaysia.
 
-`POST /v3/prayer-times/by-location` with `{"lat": ..., "lng": ..., "month": "YYYY-MM"}`
-(or `"date": "YYYY-MM-DD"`):
+| Endpoint | Use it for |
+|----------|------------|
+| `POST /v3/prayer-times/by-location` | the times where your user is |
+| `GET /v3/areas/{id}/prayer-times/month/{YYYY-MM}` | a place your user picked and you saved |
+
+### Times by location
+
+Send `lat`, `lng` and either `month` (`"YYYY-MM"`) or `date` (`"YYYY-MM-DD"`).
+It works anywhere in the world.
+
+```bash
+curl -X POST https://api.simplesolat.com/v3/prayer-times/by-location \
+  -H "Content-Type: application/json" \
+  -d '{"lat": 3.7333, "lng": 115.4667, "month": "2027-01"}'
+```
 
 ```json
 {
@@ -144,6 +158,9 @@ for the state authority's times in Malaysia.
 }
 ```
 
+(`days` has the whole month; one is shown.) Times are local `"HH:MM"` in
+`timezone`. The date, a time and `utc_offset` make an exact moment.
+
 - **Every field is always there**, null when it doesn't apply. `dhuha` is null
   where the authority doesn't publish it.
 - **`area.id` is permanent.** It's never changed or reused, even when the
@@ -159,13 +176,32 @@ for the state authority's times in Malaysia.
 - Outside the official zones, `source` is `"calculated"`, `area` and `authority`
   are null, and `method` says how, as in v2.
 
-If your user chose a place, keep its ID and get later months with
-`GET /v3/areas/{id}/prayer-times/month/{YYYY-MM}`. The answer is the same as by
-location. An ID keeps working after a split, but only for the part that kept it,
+### Times for a saved area
+
+```bash
+curl https://api.simplesolat.com/v3/areas/MY-SWK-BARIO/prayer-times/month/2027-01
+```
+
+The answer is the same as by location. An ID keeps working after a split, but only for the part that kept it,
 so ask by location whenever you have one.
 
 There's no call for just a zone, on purpose: times and zones from different
-places don't mix. Errors are the same as v2's, plus `area_not_found` (404).
+places don't mix. Errors are the same as [v2's](#errors), plus `area_not_found`
+(404).
+
+### Moving from v2
+
+v2 stays, and you don't have to move. If you do:
+
+| v2 `/v2/prayer-times/by-location` | v3 `/v3/prayer-times/by-location` |
+|----|----|
+| `zone` | `area.id` (in Malaysia a different value: replace saved codes by asking by location) |
+| `location` | `area.name` (in Malaysia one district, not the whole zone) |
+| `state` | `area.state` |
+| `country`, `country_name` | `country.code`, `country.name` |
+| `data` | `days` |
+| fields left out when they don't apply | always there, null |
+| Malaysia: JAKIM's times | the state authority's times |
 
 ---
 
@@ -208,7 +244,7 @@ same way the simplesolat app does:
 `timezone`; `utc_offset` is that zone's offset on the day, so date + time +
 offset is an exact moment even across daylight saving changes. A day with
 `"provisional": true` comes from a stand-in source until the authority
-publishes (see [2027](#2027-selangor-and-sabah)); fetch it again later.
+publishes; fetch it again later.
 
 The zone is the one in force on the requested date: authorities redraw zones
 from time to time, and the API follows from the date they take effect. A
