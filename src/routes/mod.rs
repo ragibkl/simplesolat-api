@@ -39,6 +39,11 @@ async fn docs() -> axum::response::Html<&'static str> {
     axum::response::Html(include_str!(concat!(env!("OUT_DIR"), "/index.html")))
 }
 
+/// For load balancers: 503 until the zones and maps are loaded.
+async fn ready(axum::extract::State(state): axum::extract::State<AppState>) -> StatusCode {
+    if state.store.is_ready().await { StatusCode::OK } else { StatusCode::SERVICE_UNAVAILABLE }
+}
+
 /// A bug: answer like any other error instead of dropping the connection.
 fn panicked(_: Box<dyn std::any::Any + Send>) -> axum::response::Response {
     let body = serde_json::json!({ "error": { "code": "internal_error", "message": "something went wrong; please report it" } });
@@ -51,6 +56,7 @@ pub fn create_app_router(store: Arc<DataStore>) -> Router {
     Router::new()
         .route("/", get(docs))
         .route("/health", get(health_check))
+        .route("/ready", get(ready))
         .route("/countries", get(get_countries))
         .route("/prayer-times/by-zone/{zone}", get(get_prayer_times))
         .route("/zones", get(get_zones))
