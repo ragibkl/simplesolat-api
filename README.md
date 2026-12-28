@@ -164,7 +164,7 @@ curl -X POST https://api.simplesolat.com/v3/prayer-times/by-location \
   "check_again_after": "2027-01-05",
   "days": [
     {"date": "2027-01-01", "utc_offset": "+08:00", "imsak": "05:00", "fajr": "05:10",
-     "syuruk": "06:20", "dhuha": null, "dhuhr": "12:23", "asr": "15:46",
+     "syuruk": "06:20", "dhuha": "06:48", "dhuhr": "12:23", "asr": "15:46",
      "maghrib": "18:23", "isha": "19:34", "provisional": false}
   ]
 }
@@ -192,7 +192,9 @@ when a time [crosses midnight](#times-that-cross-midnight).
 - **`authority`** is whose times these are; show it with the times, but don't
   write code that depends on its wording. In Malaysia
   that's the state's mufti where the state has its own zones or times (from 2027
-  Selangor, Sarawak and Penang Hill), otherwise JAKIM.
+  Selangor, Sarawak and Penang Hill), otherwise JAKIM. `dhuha` follows the
+  state too: in Sarawak it's the mufti's 28 minutes after syuruk, 2–6 minutes
+  later than JAKIM's.
 - Outside the official zones, `source` is `"calculated"`, `area` and `authority`
   are null, and `method` says how, as in v2. This can also happen just off the
   coast.
@@ -265,7 +267,6 @@ v2 stays, and you don't have to move. If you do:
 | fields left out when they don't apply | always there, null |
 | `provisional` only when true | always there |
 | Malaysia: JAKIM's times | the state authority's times |
-| Malaysia: `dhuha` always there | null where the state doesn't publish it (Selangor and Sarawak from 2027) |
 
 The request, `source`, `timezone`, `authority`, `method` and each day's times
 have the same names and format as in v2.
