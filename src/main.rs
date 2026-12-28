@@ -70,6 +70,11 @@ async fn main() {
                 missing_ttl.as_secs()
             );
             let store = Arc::new(DataStore::new(base_url, index_ttl, month_ttl, missing_ttl));
+            let version_interval = env_duration("DATA_VERSION_CHECK_INTERVAL", "5m");
+            if !version_interval.is_zero() {
+                let store = store.clone();
+                tokio::spawn(async move { store.watch_version(version_interval).await });
+            }
             let router = create_app_router(store);
 
             let port = std::env::var("PORT")
