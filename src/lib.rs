@@ -1,3 +1,4 @@
+pub mod adhan;
 pub mod api;
 pub mod calc;
 pub mod geo;
