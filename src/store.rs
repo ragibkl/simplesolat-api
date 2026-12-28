@@ -1,8 +1,11 @@
 //! In-memory view of the simplesolat-data CDN.
 //!
 //! Everything is fetched on demand by the request that needs it and cached
-//! with a TTL; there are no background fetches. Concurrent requests for the
-//! same thing share one fetch.
+//! with a TTL. Concurrent requests for the same thing share one fetch.
+//!
+//! In the background, `watch_version` polls the CDN's small version.json and
+//! refreshes what changed, so a data change shows within minutes; the TTLs
+//! are the fallback when that file can't be read.
 //!
 //! - Zone index (countries.yaml + zones/*.yaml): one entry, `index_ttl`. If a
 //!   reload fails, the last good index keeps being served.
@@ -27,9 +30,9 @@ use std::{
 use chrono::{Datelike, NaiveDate, Utc};
 use futures::{StreamExt, future, stream};
 use moka::{Expiry, future::Cache};
-use tokio::sync::RwLock;
+use tokio::sync::{Mutex, RwLock};
 
-use crate::api::data_repo::{self, Country, Error, MappingEntry, PrayerTimeRecord, Zone};
+use crate::api::data_repo::{self, Country, DataVersion, Error, MappingEntry, PrayerTimeRecord, Zone};
 use crate::geo::Shapes;
 
 /// How long a month's last good copy is kept to serve when refetching fails.
@@ -215,6 +218,8 @@ pub struct DataStore {
     last_maps: RwLock<Option<Arc<Maps>>>,
     months: Cache<MonthKey, Month>,
     stale_months: Cache<MonthKey, Month>,
+    /// The data version the caches were last brought up to.
+    version: Mutex<Option<DataVersion>>,
 }
 
 impl DataStore {
@@ -247,7 +252,56 @@ impl DataStore {
                 .max_capacity(MONTH_CACHE_CAPACITY)
                 .time_to_live(STALE_RETENTION)
                 .build(),
+            version: Mutex::new(None),
         }
+    }
+
+    /// Checks the data version every `interval`, forever.
+    pub async fn watch_version(&self, interval: Duration) {
+        let mut ticks = tokio::time::interval(interval);
+        ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            ticks.tick().await;
+            if let Err(e) = self.refresh_if_changed().await {
+                tracing::warn!("data version check failed, trying again in {}s: {}", interval.as_secs(), e);
+            }
+        }
+    }
+
+    /// Refreshes the caches whose data changed since the last check. On an
+    /// error nothing is dropped, and the next check tries again.
+    pub async fn refresh_if_changed(&self) -> Result<(), Error> {
+        let latest = data_repo::fetch_version(&self.client, &self.base_url).await?;
+        let mut version = self.version.lock().await;
+        if version.as_ref() == Some(&latest) {
+            return Ok(());
+        }
+        let lists_changed = version.as_ref().is_none_or(|v| v.lists != latest.lists);
+        let times_changed = version.as_ref().is_none_or(|v| v.times != latest.times);
+
+        // Times first: a new zone list may name zones whose months were
+        // cached as not published yet.
+        if times_changed {
+            self.months.invalidate_all();
+        }
+        // Load the new lists and maps before replacing the old ones, so
+        // requests never wait for them. Maps only if a lookup has used them.
+        if lists_changed {
+            let index = self.load_index().await?;
+            self.index.insert((), index.clone()).await;
+            *self.last_index.write().await = Some(index);
+            if self.last_maps.read().await.is_some() {
+                let maps = self.load_maps().await?;
+                self.maps.insert((), maps.clone()).await;
+                *self.last_maps.write().await = Some(maps);
+            }
+        }
+        tracing::info!(
+            "data version {}/{} (lists refreshed: {}, times refreshed: {})",
+            latest.lists, latest.times, lists_changed, times_changed
+        );
+        *version = Some(latest);
+        Ok(())
     }
 
     /// The zone index, loading it if it isn't cached. If loading fails but an
@@ -473,6 +527,11 @@ mod tests {
     #[derive(Default)]
     struct MockCdn {
         fail: AtomicBool,
+        /// Only the zone list fails.
+        fail_zones: AtomicBool,
+        /// Bumped by the tests to publish new lists or times.
+        lists: AtomicUsize,
+        times: AtomicUsize,
         hits: AtomicUsize,
     }
 
@@ -481,7 +540,17 @@ mod tests {
         if cdn.fail.load(Ordering::SeqCst) {
             return (StatusCode::INTERNAL_SERVER_ERROR, String::new());
         }
+        let (lists, times) = (cdn.lists.load(Ordering::SeqCst), cdn.times.load(Ordering::SeqCst));
+        if uri.path() == "/version.json" {
+            return (StatusCode::OK, format!(r#"{{"lists": "{lists}", "times": "{times}"}}"#));
+        }
+        if uri.path() == "/zones/XX.yaml" && cdn.fail_zones.load(Ordering::SeqCst) {
+            return (StatusCode::INTERNAL_SERVER_ERROR, String::new());
+        }
         let body = match uri.path() {
+            // The second list renames the zone; the second times move Maghrib.
+            "/zones/XX.yaml" if lists == 1 => "zones:\n  - {code: XX01, country: XX, state: S, location: New, timezone: Asia/Kuala_Lumpur}\n",
+            "/prayer-times/XX/XX01/2026-01.json" if times == 1 => r#"[{"date": "2026-01-01", "imsak": "05:50", "fajr": "06:00", "syuruk": "07:10", "dhuhr": "13:15", "asr": "16:40", "maghrib": "19:20", "isha": "20:30"}]"#,
             "/countries.yaml" => "countries:\n  - {code: XX, name: X, source: X, geojson: g, mapping: m, shape_property: p}\n",
             "/zones/XX.yaml" => "zones:\n  - {code: XX01, country: XX, state: S, location: L, timezone: Asia/Kuala_Lumpur}\n",
             "/prayer-times/XX/XX01/2026-01.json" => r#"[{"date": "2026-01-01", "imsak": "05:50", "fajr": "06:00", "syuruk": "07:10", "dhuhr": "13:15", "asr": "16:40", "maghrib": "19:15", "isha": "20:30"}]"#,
@@ -582,6 +651,59 @@ mod tests {
         cdn.fail.store(true, Ordering::SeqCst);
         let store = DataStore::new(url, LONG, LONG, LONG);
         assert!(store.index().await.is_err());
+    }
+
+    async fn maghrib(store: &DataStore, z: &Zone) -> String {
+        let records = store.prayer_times(z, date(2026, 1, 1), date(2026, 1, 31)).await.unwrap();
+        records[0].maghrib.format("%H:%M").to_string()
+    }
+
+    #[tokio::test]
+    async fn test_new_version_refreshes_only_what_changed() {
+        let (cdn, url) = mock_cdn().await;
+        let store = DataStore::new(url, LONG, LONG, LONG);
+        store.refresh_if_changed().await.unwrap();
+        let z = zone(&store).await;
+        assert_eq!(maghrib(&store, &z).await, "19:15");
+
+        // Unchanged: one request for the version, everything stays cached.
+        let before = cdn.hits.load(Ordering::SeqCst);
+        store.refresh_if_changed().await.unwrap();
+        maghrib(&store, &z).await;
+        assert_eq!(cdn.hits.load(Ordering::SeqCst) - before, 1);
+
+        // New times: the month is fetched again, the lists aren't.
+        cdn.times.store(1, Ordering::SeqCst);
+        assert_eq!(maghrib(&store, &z).await, "19:15", "not checked yet");
+        let before = cdn.hits.load(Ordering::SeqCst);
+        store.refresh_if_changed().await.unwrap();
+        assert_eq!(maghrib(&store, &z).await, "19:20");
+        assert_eq!(zone(&store).await.location, "L");
+        assert_eq!(cdn.hits.load(Ordering::SeqCst) - before, 2, "version and month");
+
+        // New lists: the zone is fetched again, the month isn't.
+        cdn.lists.store(1, Ordering::SeqCst);
+        let before = cdn.hits.load(Ordering::SeqCst);
+        store.refresh_if_changed().await.unwrap();
+        assert_eq!(zone(&store).await.location, "New");
+        maghrib(&store, &z).await;
+        assert_eq!(cdn.hits.load(Ordering::SeqCst) - before, 3, "version, countries and zones");
+    }
+
+    #[tokio::test]
+    async fn test_failed_refresh_keeps_the_old_data_and_tries_again() {
+        let (cdn, url) = mock_cdn().await;
+        let store = DataStore::new(url, LONG, LONG, LONG);
+        store.refresh_if_changed().await.unwrap();
+
+        cdn.lists.store(1, Ordering::SeqCst);
+        cdn.fail_zones.store(true, Ordering::SeqCst);
+        assert!(store.refresh_if_changed().await.is_err());
+        assert_eq!(zone(&store).await.location, "L");
+
+        cdn.fail_zones.store(false, Ordering::SeqCst);
+        store.refresh_if_changed().await.unwrap();
+        assert_eq!(zone(&store).await.location, "New");
     }
 
     fn date(y: i32, m: u32, d: u32) -> NaiveDate {

@@ -148,6 +148,22 @@ pub struct PrayerTimeRecord {
     pub provisional: bool,
 }
 
+/// version.json: a fingerprint of the published data. Each part changes only
+/// when its files do.
+#[derive(Debug, Deserialize, Clone, PartialEq, Eq)]
+pub struct DataVersion {
+    /// Countries, zones, areas, methods, maps and mappings.
+    pub lists: String,
+    /// Prayer times.
+    pub times: String,
+}
+
+/// Fetches version.json from the data repo.
+pub async fn fetch_version(client: &reqwest::Client, base_url: &str) -> Result<DataVersion, Error> {
+    let url = format!("{}/version.json", base_url);
+    Ok(client.get(&url).send().await?.error_for_status()?.json().await?)
+}
+
 /// Fetches countries.yaml from the data repo.
 pub async fn fetch_countries(
     client: &reqwest::Client,

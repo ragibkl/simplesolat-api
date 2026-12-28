@@ -247,8 +247,12 @@ the same place as the zone.
 ### Caching
 
 Everything is fetched from the simplesolat-data CDN on demand and kept in
-memory; there are no background jobs.
+memory.
 
+- **New data shows within about 5 minutes.** Every
+  `DATA_VERSION_CHECK_INTERVAL` the API reads the CDN's small `version.json`
+  and refreshes what changed: the zones and maps, the prayer times, or both.
+  The cache times below are the fallback for when that file can't be read.
 - **Zones and countries**: cached for `ZONES_CACHE_TTL`.
 - **District maps** (for `by-location`): loaded together on the first lookup,
   cached for `ZONES_CACHE_TTL`.
@@ -309,6 +313,7 @@ simplesolat-api serve
 | `ZONES_CACHE_TTL` | No | `1d` | Cache time for zones and countries |
 | `PRAYER_TIMES_CACHE_TTL` | No | `1d` | Cache time for a published month |
 | `PRAYER_TIMES_MISSING_CACHE_TTL` | No | `1h` | Cache time for a month not published yet |
+| `DATA_VERSION_CHECK_INTERVAL` | No | `5m` | How often to check the CDN for new data (`0` = never) |
 | `PORT` | No | `3000` | API server port |
 | `RUST_LOG` | No | `info` | Log level |
 
