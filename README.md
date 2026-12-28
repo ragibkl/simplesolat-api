@@ -80,7 +80,7 @@ Bernam; in 2027 it's Gombak). If your app stores a zone code, look it up again
 from the location after 1 January. Asking by location and date, as below,
 needs no change.
 
-### Malaysia: v2 follows JAKIM
+### Malaysia: v2 follows JAKIM, v3 the state authority
 
 For Malaysia, v2 always answers with JAKIM's zones and times. From 1 January
 2027 Jabatan Mufti Sarawak has 12 zones, but e-Solat still lists 9 for Sarawak
@@ -88,7 +88,7 @@ For Malaysia, v2 always answers with JAKIM's zones and times. From 1 January
 mufti's times are earlier than JAKIM's in three areas: around Bario and
 Ba'kelalan (Subuh 6–8 minutes, other times 2–12), Belaga (3–4) and Kapit
 (1–5).
-If JAKIM adopts the new zones, v2 will follow.
+If JAKIM adopts the new zones, v2 will follow. [v3](#api-v3) has the mufti's times.
 
 ---
 
@@ -116,6 +116,56 @@ If JAKIM adopts the new zones, v2 will follow.
 gives the official timetable inside a zone and times calculated the same way
 as the simplesolat app elsewhere (`"source": "calculated"`, with the method
 used). See [Prayer times for a location](#prayer-times-for-a-location).
+
+---
+
+## API v3
+
+Location in, prayer times out. v2 stays as it is; choose v3 for a new app, or
+for the state authority's times in Malaysia.
+
+`POST /v3/prayer-times/by-location` with `{"lat": ..., "lng": ..., "month": "YYYY-MM"}`
+(or `"date": "YYYY-MM-DD"`):
+
+```json
+{
+  "source": "official",
+  "country": {"code": "MY", "name": "Malaysia"},
+  "area": {"id": "MY-SWK-BARIO", "name": "Bario", "state": "Sarawak"},
+  "authority": "Mufti Sarawak",
+  "method": null,
+  "timezone": "Asia/Kuala_Lumpur",
+  "check_again_after": "2027-01-08",
+  "days": [
+    {"date": "2027-01-01", "utc_offset": "+08:00", "imsak": "05:00", "fajr": "05:10",
+     "syuruk": "06:20", "dhuha": null, "dhuhr": "12:23", "asr": "15:46",
+     "maghrib": "18:23", "isha": "19:34", "provisional": false}
+  ]
+}
+```
+
+- **Every field is always there**, null when it doesn't apply. `dhuha` is null
+  where the authority doesn't publish it.
+- **`area.id` is permanent.** It's never changed or reused, even when the
+  authority redraws or renumbers its zones. In Malaysia it's our own ID, not a
+  JAKIM code, so don't use it with JAKIM's API. In other countries it's the
+  same code as in v2. Treat it as plain text; don't take it apart.
+- **`check_again_after`:** keep the answer on the device, and once this date has
+  passed, ask again **with the location**. Times get corrected, and an area can
+  be split into two.
+- **`authority`** is whose times these are; show it with the times. In Malaysia
+  that's the state's mufti where its times or zones differ from JAKIM's,
+  otherwise JAKIM.
+- Outside the official zones, `source` is `"calculated"`, `area` and `authority`
+  are null, and `method` says how, as in v2.
+
+If your user chose a place, keep its ID and get later months with
+`GET /v3/areas/{id}/prayer-times/month/{YYYY-MM}`. The answer is the same as by
+location. An ID keeps working after a split, but only for the part that kept it,
+so ask by location whenever you have one.
+
+There's no call for just a zone, on purpose: times and zones from different
+places don't mix. Errors are the same as v2's, plus `area_not_found` (404).
 
 ---
 

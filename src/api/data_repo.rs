@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use chrono::{NaiveDate, NaiveTime};
 use serde::{self, Deserialize, Deserializer, Serialize};
@@ -121,6 +121,38 @@ struct ZonesConfig {
     zones: Vec<Zone>,
 }
 
+/// An area from areas/{CC}.yaml: one shape of the apps' map, with a permanent
+/// ID. Its month files are prayer-times/{CC}/{id}/{YYYY-MM}.json.
+#[derive(Debug, Deserialize, Clone)]
+pub struct Area {
+    pub id: String,
+    pub name: String,
+    pub state: String,
+    /// The map's shape property value.
+    pub shape: String,
+    /// The zone whose timetable it follows, by the date it starts.
+    pub zones: BTreeMap<NaiveDate, String>,
+    /// Filled in after loading: the file's country.
+    #[serde(default)]
+    pub country: String,
+}
+
+impl Area {
+    /// The zone followed on `date` (the first one for earlier dates).
+    pub fn zone_on(&self, date: NaiveDate) -> Option<&str> {
+        self.zones
+            .range(..=date)
+            .next_back()
+            .or_else(|| self.zones.first_key_value())
+            .map(|(_, zone)| zone.as_str())
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct AreasConfig {
+    areas: Vec<Area>,
+}
+
 /// Prayer time record from prayer-times/{CC}/{zone}/{year}-{month}.json
 #[derive(Debug, Deserialize, Clone)]
 pub struct PrayerTimeRecord {
@@ -195,6 +227,26 @@ pub async fn fetch_zones(
     let text = response.error_for_status()?.text().await?;
     let config: ZonesConfig = serde_yaml::from_str(&text)?;
     Ok(config.zones)
+}
+
+/// Fetches areas/{CC}.yaml from the data repo. Empty on 404: most countries
+/// have no area table, and their zone codes serve as area IDs.
+pub async fn fetch_areas(
+    client: &reqwest::Client,
+    base_url: &str,
+    country_code: &str,
+) -> Result<Vec<Area>, Error> {
+    let url = format!("{}/areas/{}.yaml", base_url, country_code);
+    let response = client.get(&url).send().await?;
+    if response.status() == reqwest::StatusCode::NOT_FOUND {
+        return Ok(Vec::new());
+    }
+    let text = response.error_for_status()?.text().await?;
+    let mut config: AreasConfig = serde_yaml::from_str(&text)?;
+    for area in &mut config.areas {
+        area.country = country_code.to_string();
+    }
+    Ok(config.areas)
 }
 
 /// Fetches prayer-times/{CC}/{zone}/{year}-{month}.json from the data repo.
