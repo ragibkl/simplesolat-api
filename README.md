@@ -167,10 +167,16 @@ month request uses the zone of the month.
 `GET /v2/methods` lists the calculation methods, the default, and which
 countries use which method.
 
-Calculated times come from [salah](https://crates.io/crates/salah), a port of
-adhan (the app's library), and match the app's to the minute; the one
-exception is Tehran's method (Iran), whose maghrib angle salah ignores
-(maghrib comes out at sunset).
+Calculated times match the app's to the minute: the calculation is a port of
+[adhan-js](https://github.com/batoulapps/adhan-js), the app's library. Far
+from the equator in summer, when it never gets fully dark, fajr and isha are
+kept no further from sunrise and sunset than the middle of the night. Near the
+poles, days when the sun doesn't rise or set are left out; if that's every day
+asked for, the answer is `cannot_calculate` (422).
+
+Isha can fall after midnight (`"00:02"` in London in May). It stays with the
+day whose evening it follows: a time earlier than the one before it belongs to
+the next calendar day.
 
 ### Prayer times for a zone code
 

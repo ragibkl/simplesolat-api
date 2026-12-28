@@ -1,15 +1,16 @@
 //! Calculated prayer times for places without an official timetable, the
 //! same way the app does it (simplesolat lib/domain/adhanCalculator.ts):
 //! the country's method from simplesolat-data's methods.yaml, Shafi'i Asr,
-//! imsak 10 minutes before fajr, no dhuha. salah is a Rust port of adhan, the
-//! library the app uses, and gives the same times.
+//! imsak 10 minutes before fajr, no dhuha. The times themselves come from
+//! `adhan`, a port of the library the app uses.
 
 use std::collections::HashMap;
 
 use chrono::{DateTime, NaiveDate, NaiveTime, Offset, TimeZone, Utc};
 use chrono_tz::Tz;
-use salah::{Configuration, Coordinates, Madhab, Parameters, PrayerSchedule, Prayer, TimeAdjustment};
 use serde::Deserialize;
+
+use crate::adhan::{Params, prayer_times};
 
 /// methods.yaml: methods by name, the method of each country, the default.
 #[derive(Debug, Deserialize, Clone)]
@@ -42,31 +43,16 @@ impl MethodsDoc {
     }
 }
 
-fn parameters(def: &MethodDef) -> Parameters {
-    let adj = |key: &str| def.adjustments.get(key).copied().unwrap_or(0);
-    let mut config = Configuration::new(def.fajr_angle, def.isha_angle.unwrap_or(0.0));
-    config.madhab(Madhab::Shafi).method_adjustments(TimeAdjustment::new(
-        adj("fajr"),
-        adj("sunrise"),
-        adj("dhuhr"),
-        adj("asr"),
-        adj("maghrib"),
-        adj("isha"),
-    ));
-    // Only when set: salah's isha_interval() also zeroes the isha angle.
-    if let Some(minutes) = def.isha_interval.filter(|m| *m > 0) {
-        config.isha_interval(minutes);
+fn parameters(def: &MethodDef) -> Params {
+    let adj = |key: &str| def.adjustments.get(key).copied().unwrap_or(0) as f64;
+    Params {
+        fajr_angle: def.fajr_angle,
+        isha_angle: def.isha_angle.unwrap_or(0.0),
+        isha_interval: def.isha_interval.unwrap_or(0) as f64,
+        maghrib_angle: def.maghrib_angle.unwrap_or(0.0),
+        adjustments: ["fajr", "sunrise", "dhuhr", "asr", "maghrib", "isha"].map(adj),
+        round_up: def.rounding.as_deref() == Some("up"),
     }
-    // salah keeps maghrib_angle but computes maghrib at sunset regardless:
-    // only Tehran's method sets one (Iran, 4.5°), where maghrib comes out at
-    // sunset instead of a few minutes later.
-    if let Some(angle) = def.maghrib_angle {
-        config.maghrib_angle(angle);
-    }
-    // salah doesn't export its rounding setting, so "rounding: up" (only the
-    // Singapore method, which no calculated country uses: Singapore is
-    // official) is rounded to the nearest minute like the rest.
-    config.done()
 }
 
 /// One calculated day, in the place's local time.
@@ -91,25 +77,25 @@ pub fn utc_offset(tz: Tz, date: NaiveDate) -> String {
     format!("{sign}{:02}:{:02}", minutes / 60, minutes % 60)
 }
 
+/// None when the sun doesn't rise or set that day (near the poles).
 pub fn calculate(lat: f64, lng: f64, date: NaiveDate, tz: Tz, def: &MethodDef) -> Option<CalculatedDay> {
-    let times = PrayerSchedule::new()
-        .on(date)
-        .for_location(Coordinates::new(lat, lng))
-        .with_configuration(parameters(def))
-        .calculate()
-        .ok()?;
+    let times = prayer_times(lat, lng, date, &parameters(def));
+    if times.iter().any(|t| !t.is_finite()) {
+        return None;
+    }
+    let [fajr, syuruk, dhuhr, asr, maghrib, isha] =
+        times.map(|t| DateTime::<Utc>::from_timestamp((t / 1000.0).floor() as i64, 0).unwrap_or_default());
     let local = |t: DateTime<Utc>| t.with_timezone(&tz).time();
-    let fajr = times.time(Prayer::Fajr);
     Some(CalculatedDay {
         date,
         utc_offset: utc_offset(tz, date),
         imsak: local(fajr - chrono::Duration::minutes(10)),
         fajr: local(fajr),
-        syuruk: local(times.time(Prayer::Sunrise)),
-        dhuhr: local(times.time(Prayer::Dhuhr)),
-        asr: local(times.time(Prayer::Asr)),
-        maghrib: local(times.time(Prayer::Maghrib)),
-        isha: local(times.time(Prayer::Isha)),
+        syuruk: local(syuruk),
+        dhuhr: local(dhuhr),
+        asr: local(asr),
+        maghrib: local(maghrib),
+        isha: local(isha),
     })
 }
 
@@ -145,5 +131,20 @@ mod tests {
         assert!(d.imsak < d.fajr && d.fajr < d.syuruk && d.syuruk < d.dhuhr);
         assert!(d.dhuhr < d.asr && d.asr < d.maghrib && d.maghrib < d.isha);
         assert_eq!((d.fajr - d.imsak).num_minutes(), 10);
+    }
+
+    #[test]
+    fn test_short_summer_nights_and_the_poles() {
+        let day = |lat, lng, tz: &str, m, d| {
+            calculate(lat, lng, NaiveDate::from_ymd_opt(2027, m, d).unwrap(), tz.parse().unwrap(), &mwl())
+        };
+        let hm = |t: NaiveTime| t.format("%H:%M").to_string();
+        // London in June: no real night, so Fajr and Isha are its middle.
+        let london = day(51.5, -0.12, "Europe/London", 6, 21).unwrap();
+        assert_eq!((hm(london.fajr), hm(london.maghrib), hm(london.isha)), ("01:02".into(), "21:21".into(), "01:02".into()));
+        // New York, a prayer at midnight UTC.
+        assert_eq!(hm(day(40.71, -74.0, "America/New_York", 8, 10).unwrap().maghrib), "20:01");
+        // Tromsø: the sun doesn't set.
+        assert!(day(69.65, 18.95, "Europe/Oslo", 6, 21).is_none());
     }
 }
