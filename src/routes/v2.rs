@@ -667,14 +667,8 @@ pub(super) fn calculate_at(
     let mut data = Vec::new();
     let mut date = from;
     while date <= to {
-        let day = crate::calc::calculate(lat, lng, date, tz, def).ok_or_else(|| {
-            ApiError::new(
-                StatusCode::UNPROCESSABLE_ENTITY,
-                "cannot_calculate",
-                "the prayer times can't be calculated for this location and date",
-            )
-        })?;
-        data.push(DayAtLocation {
+        let calculated = crate::calc::calculate(lat, lng, date, tz, def);
+        data.extend(calculated.map(|day| DayAtLocation {
             date: day.date,
             utc_offset: day.utc_offset,
             times: PrayerTimesNoDate {
@@ -688,8 +682,15 @@ pub(super) fn calculate_at(
                 isha: hhmm(day.isha),
                 provisional: false,
             },
-        });
+        }));
         date = date.succ_opt().expect("valid date");
+    }
+    if data.is_empty() {
+        return Err(ApiError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "cannot_calculate",
+            "the sun doesn't rise or set here then, so the prayer times can't be calculated",
+        ));
     }
     Ok(Calculated { country, method: MethodInfo::new(code, def), tz, data })
 }

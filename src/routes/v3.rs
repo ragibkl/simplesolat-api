@@ -11,6 +11,7 @@
 use axum::{
     Json, Router,
     extract::{Path, State, rejection::JsonRejection},
+    http::StatusCode,
     routing::{get, post},
 };
 use chrono::{Days, NaiveDate, Utc};
@@ -35,6 +36,23 @@ pub fn router() -> Router<AppState> {
     Router::new()
         .route("/prayer-times/by-location", post(get_by_location))
         .route("/areas/{id}/prayer-times/month/{month}", get(get_area_month))
+        .fallback(unknown_path)
+        .method_not_allowed_fallback(wrong_method)
+}
+
+async fn unknown_path() -> ApiError {
+    ApiError::not_found(
+        "unknown_path",
+        "v3 has POST /v3/prayer-times/by-location and GET /v3/areas/{id}/prayer-times/month/{YYYY-MM}",
+    )
+}
+
+async fn wrong_method() -> ApiError {
+    ApiError::new(
+        StatusCode::METHOD_NOT_ALLOWED,
+        "method_not_allowed",
+        "use POST for /v3/prayer-times/by-location and GET for /v3/areas/{id}/prayer-times/month/{YYYY-MM}",
+    )
 }
 
 #[derive(Debug, Serialize)]
@@ -91,7 +109,7 @@ impl From<DayAtLocation> for Day {
 pub struct Answer {
     /// "official" (area, authority) or "calculated" (method).
     pub source: &'static str,
-    /// Null at sea.
+    /// Null at sea and where the world map has no country code.
     pub country: Option<Country>,
     pub area: Option<Area>,
     pub authority: Option<String>,

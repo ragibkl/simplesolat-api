@@ -8,7 +8,7 @@ pub mod zones;
 use std::sync::Arc;
 
 use axum::{Json, Router, http::StatusCode, response::IntoResponse, routing::get};
-use tower_http::cors::CorsLayer;
+use tower_http::{catch_panic::CatchPanicLayer, cors::CorsLayer};
 
 use crate::{
     routes::{
@@ -39,6 +39,12 @@ async fn docs() -> axum::response::Html<&'static str> {
     axum::response::Html(include_str!(concat!(env!("OUT_DIR"), "/index.html")))
 }
 
+/// A bug: answer like any other error instead of dropping the connection.
+fn panicked(_: Box<dyn std::any::Any + Send>) -> axum::response::Response {
+    let body = serde_json::json!({ "error": { "code": "internal_error", "message": "something went wrong; please report it" } });
+    (StatusCode::INTERNAL_SERVER_ERROR, Json(body)).into_response()
+}
+
 pub fn create_app_router(store: Arc<DataStore>) -> Router {
     let state = AppState { store };
 
@@ -50,6 +56,7 @@ pub fn create_app_router(store: Arc<DataStore>) -> Router {
         .route("/zones", get(get_zones))
         .nest("/v2", v2::router())
         .nest("/v3", v3::router())
+        .layer(CatchPanicLayer::custom(panicked))
         .layer(CorsLayer::permissive())
         .with_state(state)
 }

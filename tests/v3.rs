@@ -198,3 +198,27 @@ async fn bad_requests_and_unpublished_months() {
     let (status, a) = area(&api, "MY-SWK-NOWHERE", "2027-01").await;
     assert_eq!((status, a["error"]["code"].as_str().unwrap()), (404, "area_not_found"));
 }
+
+#[tokio::test]
+async fn unknown_paths_and_methods_answer_json_too() {
+    let api = api().await;
+    for (path, status, code) in [
+        ("/v3/zones", 404, "unknown_path"),
+        ("/v3/prayer-times/by-location", 405, "method_not_allowed"),
+    ] {
+        let r = reqwest::get(format!("{api}{path}")).await.unwrap();
+        assert_eq!(r.status().as_u16(), status);
+        let a: Value = r.json().await.unwrap();
+        assert_eq!(a["error"]["code"], code);
+    }
+}
+
+#[tokio::test]
+async fn near_the_poles_days_without_a_sunrise_are_left_out() {
+    let api = api().await;
+    let (status, a) = locate(&api, json!({"lat": 69.65, "lng": 18.95, "month": "2027-05"})).await;
+    let days = a["days"].as_array().unwrap().len();
+    assert!(status == 200 && (1..31).contains(&days), "{days}");
+    let (status, a) = locate(&api, json!({"lat": 69.65, "lng": 18.95, "date": "2027-06-21"})).await;
+    assert_eq!((status, a["error"]["code"].as_str().unwrap()), (422, "cannot_calculate"));
+}
