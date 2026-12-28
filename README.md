@@ -191,9 +191,8 @@ when a time [crosses midnight](#times-that-cross-midnight).
   showing the times you have and try again later.
 - **`authority`** is whose times these are; show it with the times, but don't
   write code that depends on its wording. In Malaysia
-  that's the state's mufti where its times differ from JAKIM's, otherwise JAKIM.
-  A few places, like Igan in Sarawak, get JAKIM's times for the zone next door,
-  because that's where the mufti puts them.
+  that's the state's mufti where the state has its own zones or times (from 2027
+  Selangor, Sarawak and Penang Hill), otherwise JAKIM.
 - Outside the official zones, `source` is `"calculated"`, `area` and `authority`
   are null, and `method` says how, as in v2. This can also happen just off the
   coast.
@@ -266,7 +265,7 @@ v2 stays, and you don't have to move. If you do:
 | fields left out when they don't apply | always there, null |
 | `provisional` only when true | always there |
 | Malaysia: JAKIM's times | the state authority's times |
-| Malaysia: `dhuha` always there | null where the state doesn't publish it (Selangor and parts of Sarawak in 2027) |
+| Malaysia: `dhuha` always there | null where the state doesn't publish it (Selangor and Sarawak from 2027) |
 
 The request, `source`, `timezone`, `authority`, `method` and each day's times
 have the same names and format as in v2.
