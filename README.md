@@ -80,6 +80,16 @@ Bernam; in 2027 it's Gombak). If your app stores a zone code, look it up again
 from the location after 1 January. Asking by location and date, as below,
 needs no change.
 
+### Malaysia: v2 follows JAKIM
+
+For Malaysia, v2 always answers with JAKIM's zones and times. From 1 January
+2027 Jabatan Mufti Sarawak has 12 zones, but e-Solat still lists 9 for Sarawak
+(checked 28 December 2026), so v2 stays on `SWK01`–`SWK09`. In 2027 the
+mufti's times are earlier than JAKIM's in three areas: around Bario and
+Ba'kelalan (Subuh 6–8 minutes, other times 2–12), Belaga (3–4) and Kapit
+(1–5).
+If JAKIM adopts the new zones, v2 will follow.
+
 ---
 
 ## Countries
