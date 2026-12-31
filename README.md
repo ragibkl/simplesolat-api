@@ -81,20 +81,42 @@ Bernam; in 2027 it's Gombak). If your app stores a zone code, look it up again
 from the location after 1 January. Asking by location and date, as below,
 needs no change.
 
-### Malaysia: v2 follows JAKIM, v3 the state authority
+### 2027: Sarawak
 
-For Malaysia, v2 always answers with JAKIM's zones and times. From 1 January
-2027 Jabatan Mufti Sarawak has 12 zones, but e-Solat still lists 9 for Sarawak
-(checked 28 December 2026), so v2 stays on `SWK01`–`SWK09`. In 2027 the
-two are within a few minutes of each other in most of Sarawak. The biggest
-differences are inland, where the mufti's times are mostly earlier: Subuh by
-6–8 minutes in Bario and up to 5 in Ba'kelalan, and all times by 3–4 in Belaga
-and 1–5 in Kapit and Song.
-If JAKIM adopts the new zones, v2 will follow. [v3](#api-v3) has the mufti's times.
+From 1 January 2027 Sarawak has 12 zones instead of 9 (Jabatan Mufti Sarawak's,
+and JAKIM's with the same times). For 2027 dates the API answers with these;
+2026 dates still get the nine old zones.
 
-Where the state's own times differ on the days you asked for, v2's by-location
+**JAKIM reused the codes:** `SWK01`–`SWK09` mean other places from 1 January.
+
+| Code | Until 31 December 2026 | From 1 January 2027 |
+|---|---|---|
+| `SWK01` | Limbang, Lawas | Bario, Ba'kelalan |
+| `SWK02` | Miri, Marudi | Merapok |
+| `SWK03` | Bintulu, Belaga | Lawas, Limbang |
+| `SWK04` | Sibu, Mukah, Kapit | Belaga, Sungai Asap |
+| `SWK05` | Sarikei | Miri, Marudi |
+| `SWK06` | Sri Aman, Betong | Bintulu |
+| `SWK07` | Serian, Samarahan | Kapit, Song |
+| `SWK08` | Kuching | Sibu, Mukah |
+| `SWK09` | Kampung Patarikan | Sarikei |
+| `SWK10` | – | Sri Aman, Betong |
+| `SWK11` | – | Serian, Samarahan |
+| `SWK12` | – | Kuching |
+
+If your app stores a zone code, look it up again from the location after 1
+January, and drop the 2027 times you saved for `SWK01`–`SWK09` before 31
+December 2026: the API had JAKIM's old zones for them until then. Don't use a
+code from one source with times from another during the change.
+
+### Malaysia: JAKIM's times
+
+Both v2 and v3 have JAKIM's times, Dhuha included. v3 also has the one place
+JAKIM has no zone for: the top of Penang Hill, where Mufti Pulau Pinang has
+Syuruk 4 minutes earlier and Maghrib 4 minutes later. There, v2's by-location
 answer has a `note` that says so. It's for people to read; your app can ignore
-it.
+it. v3 gives a permanent area ID instead of a zone code, so a reused code can't
+catch you out.
 
 ---
 
@@ -102,7 +124,7 @@ it.
 
 | Country | Code | Authority | Zones |
 |---------|------|-----------|-------|
-| Malaysia | `MY` | [JAKIM e-Solat](https://www.e-solat.gov.my) | 66 |
+| Malaysia | `MY` | [JAKIM e-Solat](https://www.e-solat.gov.my) | 69 |
 | Singapore | `SG` | [MUIS](https://data.gov.sg) | 1 |
 | Indonesia | `ID` | [Kemenag](https://equran.id) | 517 |
 | Brunei | `BN` | [KHEU / MORA](https://www.mora.gov.bn) | 4 |
@@ -158,13 +180,13 @@ curl -X POST https://api.simplesolat.com/v3/prayer-times/by-location \
   "source": "official",
   "country": {"code": "MY", "name": "Malaysia"},
   "area": {"id": "MY-SWK-BARIO", "name": "Bario", "state": "Sarawak"},
-  "authority": "Mufti Sarawak",
+  "authority": "JAKIM",
   "method": null,
   "timezone": "Asia/Kuala_Lumpur",
   "check_again_after": "2027-01-05",
   "days": [
     {"date": "2027-01-01", "utc_offset": "+08:00", "imsak": "05:00", "fajr": "05:10",
-     "syuruk": "06:20", "dhuha": "06:48", "dhuhr": "12:23", "asr": "15:46",
+     "syuruk": "06:20", "dhuha": "06:44", "dhuhr": "12:23", "asr": "15:46",
      "maghrib": "18:23", "isha": "19:34", "provisional": false}
   ]
 }
@@ -191,10 +213,8 @@ when a time [crosses midnight](#times-that-cross-midnight).
   showing the times you have and try again later.
 - **`authority`** is whose times these are; show it with the times, but don't
   write code that depends on its wording. In Malaysia
-  that's the state's mufti where the state has its own zones or times (from 2027
-  Selangor, Sarawak and Penang Hill), otherwise JAKIM. `dhuha` follows the
-  state too: in Sarawak it's the mufti's 28 minutes after syuruk, 2–6 minutes
-  later than JAKIM's.
+  that's JAKIM, except where JAKIM has no zone (the top of Penang Hill: Mufti
+  Pulau Pinang).
 - Outside the official zones, `source` is `"calculated"`, `area` and `authority`
   are null, and `method` says how, as in v2. This can also happen just off the
   coast.
@@ -266,7 +286,7 @@ v2 stays, and you don't have to move. If you do:
 | `data` | `days` |
 | fields left out when they don't apply | always there, null |
 | `provisional` only when true | always there |
-| Malaysia: JAKIM's times | the state authority's times |
+| Malaysia: JAKIM's times | the same, plus the top of Penang Hill |
 
 The request, `source`, `timezone`, `authority`, `method` and each day's times
 have the same names and format as in v2.
