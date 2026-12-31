@@ -438,3 +438,33 @@ async fn test_v2_zone_lists_leave_out_hidden_zones() {
     let (status, _) = v2(reqwest::Method::GET, "/v2/zones/MFSGR03", None).await;
     assert_eq!(status, 200);
 }
+
+#[tokio::test]
+async fn test_v2_sarawak_has_12_zones_from_2027() {
+    // JAKIM reused SWK01-09 for other places from 2027.
+    for (lat, lng, old, new, maghrib) in [
+        (4.3995, 113.9914, "SWK02", "SWK05", "18:26"),  // Miri
+        (3.735, 115.479, "SWK02", "SWK01", "18:23"),    // Bario
+        (3.17, 113.04, "SWK03", "SWK06", "18:31"),      // Bintulu
+        (2.287, 111.8305, "SWK04", "SWK08", "18:36"),   // Sibu
+        (2.0167, 112.9333, "SWK04", "SWK07", "18:34"),  // Kapit
+        (1.5535, 110.3593, "SWK08", "SWK12", "18:45"),  // Kuching
+    ] {
+        for (date, zone) in [("2026-12-31", old), ("2027-01-01", new)] {
+            let (status, body) = v2(
+                reqwest::Method::POST,
+                "/v2/prayer-times/by-location",
+                Some(serde_json::json!({"lat": lat, "lng": lng, "date": date})),
+            )
+            .await;
+            assert_eq!((status, body["zone"].as_str()), (200, Some(zone)), "{lat},{lng} {date}");
+            if zone == new {
+                assert_eq!(body["data"][0]["maghrib"], maghrib, "{new}");
+                assert!(body.get("note").is_none(), "{body}");
+            }
+            let path = format!("/v2/zones/{zone}/prayer-times/day/{date}");
+            let (_, by_code) = v2_get(&path).await;
+            assert_eq!(by_code["data"]["maghrib"], body["data"][0]["maghrib"], "{path}");
+        }
+    }
+}

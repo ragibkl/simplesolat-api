@@ -564,7 +564,8 @@ impl DataStore {
     }
 
     async fn month(&self, zone: &Zone, year: i32, month: u32) -> Result<Month, Arc<Error>> {
-        let key = (zone.country.clone(), zone.code.clone(), year, month);
+        let code = zone.files_for(year, month);
+        let key = (zone.country.clone(), code.to_string(), year, month);
         let fetched = self
             .months
             .try_get_with(key.clone(), async {
@@ -573,7 +574,7 @@ impl DataStore {
                         &self.client,
                         &self.base_url,
                         &zone.country,
-                        &zone.code,
+                        code,
                         year,
                         month,
                     )
@@ -590,7 +591,7 @@ impl DataStore {
                 Some(stale) => {
                     tracing::warn!(
                         "failed to fetch {}/{} {}-{:02}, serving the previous copy: {}",
-                        zone.country, zone.code, year, month, e
+                        zone.country, code, year, month, e
                     );
                     Ok(stale)
                 }

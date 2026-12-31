@@ -33,7 +33,7 @@ fn cdn(base: &str, path: &str) -> Option<String> {
         "/countries.yaml" => format!(
             "countries:\n  - code: MY\n    name: Malaysia\n    source: JAKIM\n    geojson: {base}/geojson/apps.json\n    mapping: {base}/mappings/apps.json\n    shape_property: shapeName\n    maps:\n      - from: \"2026-01-01\"\n        geojson: {base}/geojson/jakim.json\n        mapping: {base}/mappings/jakim.json\n  - code: XX\n    name: Xland\n    source: X Council\n    geojson: {base}/geojson/xx.json\n    mapping: {base}/mappings/xx.json\n    shape_property: shapeName\n"
         ),
-        "/zones/MY.yaml" => "zones:\n  - {code: SWK02, country: MY, state: Sarawak, location: Miri, timezone: Asia/Kuala_Lumpur}\n  - {code: MFSWK01, country: MY, state: Sarawak, location: Bario, timezone: Asia/Kuala_Lumpur, source: Mufti Sarawak, hidden: true}\n  - {code: MFSWK05, country: MY, state: Sarawak, location: Miri, timezone: Asia/Kuala_Lumpur, source: Mufti Sarawak, hidden: true}\n".into(),
+        "/zones/MY.yaml" => "zones:\n  - {code: SWK02, country: MY, state: Sarawak, location: Miri, timezone: Asia/Kuala_Lumpur}\n  - {code: MFSWK01, country: MY, state: Sarawak, location: Bario, timezone: Asia/Kuala_Lumpur, source: Mufti Sarawak, hidden: true}\n  - {code: MFSWK05, country: MY, state: Sarawak, location: Miri, timezone: Asia/Kuala_Lumpur, source: Mufti Sarawak, hidden: true}\n  - {code: SWK05, country: MY, state: Sarawak, location: Sarikei, timezone: Asia/Kuala_Lumpur, renamed: [{from: 2027-01-01, location: Miri}], files: [{from: 2027-01-01, zone: MFSWK05}, {from: 2028-01-01, zone: SWK05}]}\n".into(),
         "/zones/XX.yaml" => "zones:\n  - {code: XX01, country: XX, state: West, location: Xtown, timezone: Europe/Istanbul}\n".into(),
         "/areas/MY.yaml" => "areas:\n  - { id: MY-SWK-MIRI, name: Miri, state: Sarawak, shape: Miri, zones: { 2026-01-01: SWK02, 2027-01-01: MFSWK05 } }\n  - { id: MY-SWK-BARIO, name: Bario, state: Sarawak, shape: Bario, zones: { 2026-01-01: SWK02, 2027-01-01: MFSWK01 } }\n".into(),
         "/geojson/apps.json" => map(&[square("Miri", 1), square("Bario", 2)]),
@@ -48,6 +48,11 @@ fn cdn(base: &str, path: &str) -> Option<String> {
         "/prayer-times/MY/MY-SWK-BARIO/2027-01.json" => month("2027-01-01", "18:11", false),
         "/prayer-times/MY/SWK02/2026-12.json" => month("2026-12-31", "18:20", true),
         "/prayer-times/MY/SWK02/2027-01.json" => month("2027-01-01", "18:25", true),
+        // SWK05's own files keep the code's old meaning in 2027.
+        "/prayer-times/MY/SWK05/2026-12.json" => month("2026-12-31", "18:38", true),
+        "/prayer-times/MY/SWK05/2027-01.json" => month("2027-01-01", "18:39", true),
+        "/prayer-times/MY/SWK05/2028-01.json" => month("2028-01-01", "18:27", true),
+        "/prayer-times/MY/MFSWK05/2027-01.json" => month("2027-01-01", "18:26", true),
         "/prayer-times/XX/XX01/2027-07.json" => month("2027-07-01", "20:40", false),
         _ => return None,
     })
@@ -263,4 +268,21 @@ async fn v2_says_when_the_states_times_differ() {
     // JAKIM is the source then: no note.
     let a = v2("2026-12").await;
     assert!(a["data"].is_array() && a.get("note").is_none(), "{a}");
+}
+
+#[tokio::test]
+async fn a_reused_code_reads_the_files_of_its_new_meaning() {
+    let api = api().await;
+    let get = |path: &'static str| {
+        let request = reqwest::get(format!("{api}{path}"));
+        async move { request.await.unwrap().json::<Value>().await.unwrap() }
+    };
+    for (path, maghrib) in [
+        ("/v2/zones/SWK05/prayer-times/day/2026-12-31", "18:38"),
+        ("/v2/zones/SWK05/prayer-times/day/2027-01-01", "18:26"),
+        ("/v2/zones/SWK05/prayer-times/day/2028-01-01", "18:27"),
+    ] {
+        let a = get(path).await;
+        assert_eq!((&a["zone"], &a["data"]["maghrib"]), (&json!("SWK05"), &json!(maghrib)), "{path}");
+    }
 }

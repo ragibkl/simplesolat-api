@@ -5,7 +5,8 @@
 //!
 //! Made hard to misuse: no call returns a zone without its times, and
 //! Malaysia's answers carry our own area ID (MY-SWK-MIRI) instead of a JAKIM
-//! code, whose meaning changes. For Malaysia the state authority comes first.
+//! code, whose meaning changes. The times are JAKIM's, plus places it has no
+//! zone for (the top of Penang Hill).
 //! Errors are the same as v2's.
 
 use axum::{
@@ -149,6 +150,7 @@ fn from_table(index: &Index, area: &data_repo::Area, date: NaiveDate) -> Result<
         },
         files: data_repo::Zone {
             code: area.id.clone(),
+            files: vec![],
             ..zone.clone()
         },
         authority: authority(index, zone),

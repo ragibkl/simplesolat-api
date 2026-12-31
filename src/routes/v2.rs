@@ -493,6 +493,7 @@ mod tests {
             source: source.map(Into::into),
             renamed: vec![],
             hidden: false,
+            files: vec![],
         };
         let jakim = zone("SGR01", None);
         let mufti = zone("MFSGR03", Some("Mufti Selangor"));
@@ -651,7 +652,7 @@ async fn state_note(
     if area.zone_on(from)? == zone.code {
         return None;
     }
-    let file = data_repo::Zone { code: area.id.clone(), ..zone.clone() };
+    let file = data_repo::Zone { code: area.id.clone(), files: vec![], ..zone.clone() };
     let theirs = state.store.prayer_times(&file, from, to).await.ok()?;
     let differ = theirs.iter().map(PrayerTimes::from).any(|t| {
         days.iter().any(|d| {

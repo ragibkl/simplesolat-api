@@ -81,6 +81,19 @@ pub struct Zone {
     /// which have the same times as JAKIM's SGR01-09 from 2027).
     #[serde(default)]
     pub hidden: bool,
+    /// Where the zone's month files are from a date, when the authority reused
+    /// the code but the files under it keep the old meaning (JAKIM's SWK01-09
+    /// from 2027: apps holding an older map still read them).
+    #[serde(default)]
+    pub files: Vec<ZoneFiles>,
+}
+
+/// Whose month files hold a zone's times from a date (zones/{CC}.yaml `files`).
+#[derive(Debug, Deserialize, Clone)]
+pub struct ZoneFiles {
+    /// The first of a month.
+    pub from: NaiveDate,
+    pub zone: String,
 }
 
 /// A zone's place name from a date (zones/{CC}.yaml `renamed`).
@@ -103,6 +116,16 @@ impl Zone {
             .filter(|r| r.from <= date)
             .max_by_key(|r| r.from)
             .map_or(self.location.as_str(), |r| r.location.as_str())
+    }
+
+    /// The zone code whose files have this zone's times for that month.
+    pub fn files_for(&self, year: i32, month: u32) -> &str {
+        let first = NaiveDate::from_ymd_opt(year, month, 1);
+        self.files
+            .iter()
+            .filter(|f| first.is_some_and(|first| f.from <= first))
+            .max_by_key(|f| f.from)
+            .map_or(self.code.as_str(), |f| f.zone.as_str())
     }
 
     /// Today's date in the zone.
